@@ -1,25 +1,25 @@
 # shellcheck shell=bash
 #
-# Helpers partagés par wth et ses sous-commandes (intégrées ou propres à un projet).
-# Sourcé, jamais exécuté. Le sourcer charge aussi la config du projet (.wth/config).
+# Helpers shared by wth and its subcommands (built-in or project-specific).
+# Sourced, never executed. Sourcing it also loads the project config (.wth/config).
 #
 
-# Normalement exportés par le dispatcher. Le fallback couvre l'appel direct d'une
-# sous-commande (commands/new …), qui reste possible pour du debug.
+# Normally exported by the dispatcher. The fallback covers calling a subcommand
+# directly (commands/new …), which remains possible for debugging.
 : "${WTH_LIB:=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 : "${WTH:=$(cd "$WTH_LIB/.." && pwd)/wth}"
 export WTH WTH_LIB
 
-# --- Sortie ---------------------------------------------------------------------
+# --- Output ---------------------------------------------------------------------
 
 die() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 info() { printf '\033[36m▸\033[0m %s\n' "$*"; }
 ok() { printf '\033[32m✓\033[0m %s\n' "$*"; }
 
-# --- Chronométrage ------------------------------------------------------------------
-# Millisecondes depuis l'epoch. EPOCHREALTIME (bash ≥ 5) suit la locale pour le
-# séparateur décimal (« , » en fr_FR) : on le retire quel qu'il soit. Sous bash 4,
-# repli sur SECONDS, précis à la seconde seulement.
+# --- Timing -----------------------------------------------------------------------
+# Milliseconds since the epoch. EPOCHREALTIME (bash ≥ 5) follows the locale for the
+# decimal separator ("," in fr_FR): strip it whatever it is. Under bash 4, fall
+# back to SECONDS, accurate to the second only.
 now_ms() {
   if [ -n "${EPOCHREALTIME:-}" ]; then
     local us=${EPOCHREALTIME/[.,]/}
@@ -29,7 +29,7 @@ now_ms() {
   fi
 }
 
-# Durée lisible : 0.4s, 8.2s, 42s, 3m05s.
+# Human-readable duration: 0.4s, 8.2s, 42s, 3m05s.
 fmt_ms() {
   local ms=$1
   if [ "$ms" -lt 10000 ]; then
@@ -41,9 +41,9 @@ fmt_ms() {
   fi
 }
 
-# --- Aide ------------------------------------------------------------------------
-# Chaque sous-commande définit USAGE puis appelle `handle_help "$@"` avant de parser
-# ses arguments, pour que `wth <cmd> --help` réponde sans rien exécuter.
+# --- Help ------------------------------------------------------------------------
+# Each subcommand defines USAGE then calls `handle_help "$@"` before parsing its
+# arguments, so that `wth <cmd> --help` answers without executing anything.
 
 usage() { printf '%s\n' "${USAGE:-}"; }
 
@@ -64,26 +64,26 @@ handle_help() {
   done
 }
 
-# --- Registre des projets ----------------------------------------------------------
-# Checkouts principaux des projets sous wth, un par ligne, pour `wth ls --all`. Rempli
-# automatiquement plus bas : un projet s'inscrit à sa première commande wth.
+# --- Project registry -------------------------------------------------------------
+# Main checkouts of projects managed by wth, one per line, for `wth ls --all`. Filled
+# automatically below: a project registers itself on its first wth command.
 
 WTH_REGISTRY="${XDG_STATE_HOME:-$HOME/.local/state}/wth/projects"
 
-# Une commande qui travaille hors de tout dépôt (`ls --all`) pose WTH_NO_REPO=true
-# avant de sourcer ce fichier : elle n'a que les helpers ci-dessus.
+# A command that works outside any repo (`ls --all`) sets WTH_NO_REPO=true before
+# sourcing this file: it only gets the helpers above.
 if [ "${WTH_NO_REPO:-false}" = true ]; then return 0; fi
 
 # --- Worktrees --------------------------------------------------------------------
 
-git rev-parse --git-dir >/dev/null 2>&1 || die "pas dans un dépôt git"
+git rev-parse --git-dir >/dev/null 2>&1 || die "not in a git repository"
 
-# Checkout principal = premier worktree listé par git. C'est la source par défaut de
-# tous les seeds : lui seul a deps/, la DB de référence, etc.
+# Main checkout = first worktree listed by git. It is the default source for all
+# seeds: only it has deps/, the reference DB, etc.
 main_worktree() {
   local m
   m=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
-  [ -n "$m" ] || die "impossible de localiser le checkout principal"
+  [ -n "$m" ] || die "cannot locate the main checkout"
   printf '%s' "$m"
 }
 
@@ -92,16 +92,16 @@ HERE=$(git rev-parse --show-toplevel)
 
 worktree_paths() { git worktree list --porcelain | awk '/^worktree /{print $2}'; }
 
-# Chemin qu'aurait le worktree <nom>, qu'il existe ou non : à côté du principal.
+# Path the worktree <name> would have, whether it exists or not: next to the main checkout.
 wt_path() { printf '%s/%s-%s' "$(dirname "$MAIN")" "$(basename "$MAIN")" "$1"; }
 
-# Résout un argument utilisateur — nom court, chemin, ou "." — en chemin absolu d'un
-# worktree existant.
+# Resolve a user argument — short name, path, or "." — to the absolute path of an
+# existing worktree.
 resolve_wt() {
   case "$1" in
     . | ..) (cd "$1" && pwd) ;;
     */*)
-      [ -d "$1" ] || die "dossier introuvable : $1"
+      [ -d "$1" ] || die "directory not found: $1"
       (cd "$1" && pwd)
       ;;
     *)
@@ -111,49 +111,49 @@ resolve_wt() {
         printf '%s' "$guess"
         return
       fi
-      # Worktree adopté (`wth adopt`) : rangé par l'outil qui l'a créé, hors de
-      # ../<principal>-<nom>. On le retrouve par le nom wth de son marqueur.
+      # Adopted worktree (`wth adopt`): placed by the tool that created it, outside
+      # ../<main>-<name>. Find it by the wth name in its marker.
       while IFS= read -r wt; do
         if [ "$(wt_meta "$wt" WTH_NAME)" = "$1" ]; then
           printf '%s' "$wt"
           return
         fi
       done < <(worktree_paths)
-      die "worktree introuvable : $1 (ni $guess, ni nom wth d'un worktree)"
+      die "worktree not found: $1 (neither $guess nor the wth name of a worktree)"
       ;;
   esac
 }
 
-# Marqueur slot/nom/branche. Il vit dans le git-dir privé du worktree
-# (.git/worktrees/<id>/wth-meta) : rien à gitignorer côté projet, et il disparaît
-# avec `git worktree remove`.
+# Slot/name/branch marker. It lives in the worktree's private git-dir
+# (.git/worktrees/<id>/wth-meta): nothing to gitignore in the project, and it goes
+# away with `git worktree remove`.
 meta_file() { printf '%s/wth-meta' "$(git -C "$1" rev-parse --absolute-git-dir)"; }
 
-# Lit une clé du marqueur d'un worktree (chaîne vide si absent).
+# Read a key from a worktree's marker (empty string if missing).
 wt_meta() { sed -n "s/^$2=//p" "$(meta_file "$1")" 2>/dev/null || true; }
 
-# Taille sur disque d'un dossier, pour le récapitulatif de `new`. Sur btrfs, `du`
-# compte en entier les extents partagés par `cp --reflink` : un worktree tout juste
-# seedé paraîtrait aussi lourd que le principal. `btrfs filesystem du` (sans root)
-# sépare ce qui lui est propre. Ailleurs (ext4, tmpfs…), la copie est réelle : du suffit.
-# `disk_usage <dir> court` : forme pour une colonne de `ls` (« 1.20GiB (34.00MiB propres) »).
+# Disk size of a directory, for the `new` summary. On btrfs, `du` counts extents
+# shared by `cp --reflink` in full: a freshly seeded worktree would look as heavy as
+# the main checkout. `btrfs filesystem du` (no root needed) separates what is
+# exclusive to it. Elsewhere (ext4, tmpfs…), the copy is real: du is enough.
+# `disk_usage <dir> short`: form for an `ls` column ("1.20GiB (34.00MiB exclusive)").
 disk_usage() {
   local line total excl
   if command -v btrfs >/dev/null 2>&1 &&
     [ "$(stat -f -c %T "$1" 2>/dev/null)" = btrfs ] &&
     line=$(btrfs filesystem du -s "$1" 2>/dev/null | tail -1) && [ -n "$line" ]; then
     read -r total excl _ <<<"$line"
-    if [ "${2:-}" = court ]; then
-      printf '%s (%s propres)' "$total" "$excl"
+    if [ "${2:-}" = short ]; then
+      printf '%s (%s exclusive)' "$total" "$excl"
     else
-      printf '%s dont %s propres (reste partagé en CoW)' "$total" "$excl"
+      printf '%s, %s exclusive (rest shared via CoW)' "$total" "$excl"
     fi
   else
     du -sh "$1" 2>/dev/null | cut -f1
   fi
 }
 
-# Taille lisible d'un nombre de Kio (sortie de du -sk) : 512K, 66.3M, 1.2G.
+# Human-readable size from a KiB count (du -sk output): 512K, 66.3M, 1.2G.
 fmt_kb() {
   local kb=$1
   if [ "$kb" -lt 1024 ]; then
@@ -165,15 +165,15 @@ fmt_kb() {
   fi
 }
 
-# Taille des volumes Docker d'un worktree, pour le récapitulatif de `new`.
-# `docker system df -v` les donne tous, mais scanne toute la machine (≈ 30 s) ; et
-# leurs dossiers sous /var/lib/docker exigent root. On mesure donc chaque volume
-# depuis un conteneur démarré de la stack qui le monte (`du` y est presque toujours).
-# Les volumes du projet que rien de démarré ne monte sont comptés « non mesurés ».
-# Sortie : « pgdata 66.3M · minio 12.0M », vide si le projet n'a aucun volume.
-# `volume_usage <dir> <projet> court` : le total seul, pour une colonne de `ls`
-# (« 78.3M » ; « 78.3M +1? » : un volume de plus, que rien de démarré ne monte ;
-# « 2? » : stack arrêtée ; vide : aucun volume).
+# Size of a worktree's Docker volumes, for the `new` summary.
+# `docker system df -v` gives them all, but scans the whole machine (≈ 30 s); and
+# their directories under /var/lib/docker require root. So each volume is measured
+# from a running container of the stack that mounts it (`du` is almost always there).
+# Project volumes that nothing running mounts are counted as "not measured".
+# Output: "pgdata 66.3M · minio 12.0M", empty if the project has no volume.
+# `volume_usage <dir> <project> short`: the total only, for an `ls` column
+# ("78.3M"; "78.3M +1?": one more volume that nothing running mounts;
+# "2?": stack stopped; empty: no volume).
 volume_usage() {
   local dir=$1 project=$2 mode=${3:-} cid name dest kb out="" seen=" " total=0 rest=0
   command -v docker >/dev/null 2>&1 || return 0
@@ -192,7 +192,7 @@ volume_usage() {
       rest=$((rest + 1))
     fi
   done < <(docker volume ls -q --filter "label=com.docker.compose.project=$project" 2>/dev/null)
-  if [ "$mode" = court ]; then
+  if [ "$mode" = short ]; then
     if [ -n "$out" ]; then printf '%s' "$(fmt_kb "$total")"; fi
     if [ "$rest" -gt 0 ]; then printf '%s%d?' "${out:+ +}" "$rest"; fi
     return 0
@@ -202,7 +202,7 @@ volume_usage() {
     printf '%s' "$out"
   fi
   if [ "$rest" -gt 0 ]; then
-    printf '%s%d non mesuré(s) : conteneur arrêté' "${out:+ · }" "$rest"
+    printf '%s%d not measured: container stopped' "${out:+ · }" "$rest"
   fi
 }
 
@@ -211,13 +211,13 @@ has_compose() {
   for f in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
     [ -f "$1/$f" ] && return 0
   done
-  # COMPOSE_FILE posé dans le .env (fichiers aux noms non standard).
+  # COMPOSE_FILE set in the .env (files with non-standard names).
   grep -q '^COMPOSE_FILE=' "$1/.env" 2>/dev/null
 }
 
-# --- Configuration du projet -----------------------------------------------------
-# Référence complète : docs/configuration.md. Valeurs par défaut d'abord, puis la
-# config du worktree courant (ou du principal) les écrase.
+# --- Project configuration --------------------------------------------------------
+# Full reference: docs/configuration.md. Defaults first, then the config of the
+# current worktree (or the main checkout) overrides them.
 
 WTH_PROJECT=""
 WTH_DEFAULT_BASE=""
@@ -243,18 +243,18 @@ if [ -n "$WTH_CONFIG" ]; then
   # shellcheck source=/dev/null
   source "$WTH_CONFIG"
 
-  # Inscription au registre. Best-effort : un HOME en lecture seule ne doit pas
-  # empêcher de travailler. Un doublon (deux inscriptions simultanées) est sans effet,
-  # `ls --all` dédoublonne.
+  # Registry entry. Best-effort: a read-only HOME must not prevent working.
+  # A duplicate (two simultaneous registrations) is harmless, `ls --all`
+  # deduplicates.
   if ! grep -Fxqs "$MAIN" "$WTH_REGISTRY"; then
     { mkdir -p "$(dirname "$WTH_REGISTRY")" && printf '%s\n' "$MAIN" >>"$WTH_REGISTRY"; } 2>/dev/null || true
   fi
 fi
 
-# Nom Compose : minuscules, chiffres, - et _ uniquement (contrainte de Compose).
+# Compose name: lowercase, digits, - and _ only (a Compose constraint).
 : "${WTH_PROJECT:=$(basename "$MAIN" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_\n-' '-')}"
 
-# Base par défaut : la branche par défaut d'origin, sinon la branche du principal.
+# Default base: origin's default branch, else the main checkout's branch.
 if [ -z "$WTH_DEFAULT_BASE" ]; then
   WTH_DEFAULT_BASE=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null |
     sed 's|^origin/||') || true
@@ -262,16 +262,16 @@ if [ -z "$WTH_DEFAULT_BASE" ]; then
 fi
 
 for _p in "${WTH_PORTS[@]}"; do
-  [[ $_p =~ ^[A-Z_][A-Z0-9_]*=[0-9]+$ ]] || die "WTH_PORTS : entrée invalide « $_p » (attendu VAR=port)"
+  [[ $_p =~ ^[A-Z_][A-Z0-9_]*=[0-9]+$ ]] || die "WTH_PORTS: invalid entry \"$_p\" (expected VAR=port)"
 done
 for _o in "${WTH_OPTIONS[@]}"; do
-  [[ ${_o%%|*} =~ ^[a-z][a-z0-9-]*$ ]] || die "WTH_OPTIONS : nom invalide « ${_o%%|*} »"
+  [[ ${_o%%|*} =~ ^[a-z][a-z0-9-]*$ ]] || die "WTH_OPTIONS: invalid name \"${_o%%|*}\""
 done
 unset _p _o
 
 # --- Ports --------------------------------------------------------------------------
-# Source unique de la table des ports : `new` s'en sert pour écrire le .env, `ls`
-# pour afficher. Port d'un slot = port de base + numéro de slot (principal = 0).
+# Single source of the port table: `new` uses it to write the .env, `ls` to display.
+# A slot's port = base port + slot number (main = 0).
 
 port_vars() {
   local p
@@ -286,12 +286,12 @@ slot_port() {
       return
     fi
   done
-  die "port inconnu : $1 (absent de WTH_PORTS)"
+  die "unknown port: $1 (not in WTH_PORTS)"
 }
 
-# Vrai si le port TCP est déjà pris sur l'hôte. Les slots sont alloués par dépôt :
-# sans ce test, deux projets sous wth (ou un service système) se marchent dessus.
-# ss voit les docker-proxy ; docker ps couvre un Docker sans userland-proxy.
+# True if the TCP port is already taken on the host. Slots are allocated per repo:
+# without this check, two projects managed by wth (or a system service) would collide.
+# ss sees docker-proxy; docker ps covers a Docker without userland-proxy.
 port_busy() {
   if command -v ss >/dev/null 2>&1; then
     [ -n "$(ss -Htln "sport = :$1" 2>/dev/null)" ] && return 0
@@ -302,7 +302,7 @@ port_busy() {
     docker ps --format '{{.Ports}}' 2>/dev/null | tr ',' '\n' | grep -q ":$1->"
 }
 
-# Premier port du slot déjà pris sur l'hôte (vide si tous sont libres).
+# First port of the slot already taken on the host (empty if all are free).
 slot_busy_port() {
   local var port
   while IFS= read -r var; do
@@ -314,10 +314,10 @@ slot_busy_port() {
   done < <(port_vars)
 }
 
-# --- Verrou d'allocation des slots ---------------------------------------------------
-# mkdir est atomique : c'est le verrou, sans dépendance (flock n'existe pas sur macOS).
-# Il vit dans le git-dir commun, partagé par tous les worktrees du dépôt. Relâché par
-# unlock_slots, ou à la sortie du script (die compris) grâce au trap.
+# --- Slot allocation lock -----------------------------------------------------------
+# mkdir is atomic: it is the lock, with no dependency (flock doesn't exist on macOS).
+# It lives in the common git-dir, shared by all of the repo's worktrees. Released by
+# unlock_slots, or on script exit (die included) thanks to the trap.
 
 SLOT_LOCK=""
 
@@ -326,15 +326,15 @@ lock_slots() {
   dir="$(cd "$(git rev-parse --git-common-dir)" && pwd)/wth-slots.lock"
   until mkdir "$dir" 2>/dev/null; do
     pid=$(cat "$dir/pid" 2>/dev/null || true)
-    # Détenteur mort (kill -9, terminal fermé) : verrou périmé, on le reprend. Un pid
-    # encore vide veut dire que le détenteur vient de le créer : on attend.
+    # Holder is dead (kill -9, terminal closed): stale lock, take it over. A pid
+    # still empty means the holder has just created it: wait.
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      info "verrou des slots abandonné par le processus $pid — repris"
+      info "slot lock abandoned by process $pid — taken over"
       rm -rf "$dir"
       continue
     fi
-    if [ "$tries" -eq 0 ]; then info "un autre wth new alloue un slot — attente…"; fi
-    [ "$tries" -lt 600 ] || die "verrou des slots toujours pris après 2 min — s'il est orphelin : rm -r '$dir'"
+    if [ "$tries" -eq 0 ]; then info "another wth new is allocating a slot — waiting…"; fi
+    [ "$tries" -lt 600 ] || die "slot lock still held after 2 min — if it is orphaned: rm -r '$dir'"
     sleep 0.2
     tries=$((tries + 1))
   done
@@ -350,13 +350,13 @@ unlock_slots() {
   fi
 }
 
-# --- Options de projet ---------------------------------------------------------------
-# Une option "no-build" déclarée dans WTH_OPTIONS devient --no-build sur `wth new`, et
-# la variable WTH_OPT_NO_BUILD=true|false dans l'environnement des hooks.
+# --- Project options -----------------------------------------------------------------
+# An option "no-build" declared in WTH_OPTIONS becomes --no-build on `wth new`, and
+# the variable WTH_OPT_NO_BUILD=true|false in the hooks' environment.
 
 opt_var() { printf 'WTH_OPT_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 
-# wth_opt <nom> : vrai si l'option a été passée. Utilisable dans les hooks.
+# wth_opt <name>: true if the option was passed. Usable in hooks.
 wth_opt() {
   local var
   var=$(opt_var "$1")

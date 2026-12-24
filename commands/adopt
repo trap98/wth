@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# adopt — passe sous wth un worktree créé par un autre outil (Paseo, Beluga…).
+# adopt — bring a worktree created by another tool (Paseo, Beluga…) under wth.
 #
-# Ces outils font leur propre `git worktree add`, dans leur dossier à eux, puis lancent
-# un script de setup du projet : c'est là qu'on appelle `wth adopt`. Le worktree garde
-# son dossier et sa branche ; il reçoit ce que `wth new` donne après le git : slot et
-# ports, seeds, .env, base clonée, hook wth_post_create. Le script de teardown de
-# l'outil appelle `wth rm <dossier>`, comme pour un worktree de `wth new`.
+# Those tools run their own `git worktree add`, in their own directory, then run a
+# project setup script: that is where `wth adopt` is called. The worktree keeps its
+# directory and branch; it gets what `wth new` provides after the git step: slot and
+# ports, seeds, .env, cloned database, wth_post_create hook. The tool's teardown script
+# calls `wth rm <dir>`, just like for a worktree made by `wth new`.
 #
 set -euo pipefail
 
@@ -15,14 +15,14 @@ source "$WTH_LIB/common.sh"
 
 USAGE=$(
   cat <<EOF
-usage: wth adopt [dossier] [--no-seed] [--no-db] [options du projet]
+usage: wth adopt [dir] [--no-seed] [--no-db] [project options]
 
-  [dossier]      Worktree existant de ce dépôt (défaut : le dossier courant).
-                 Son nom wth (projet Compose "$WTH_PROJECT-<nom>") est celui du
-                 dossier, suffixé -2, -3… s'il est déjà pris.
+  [dir]          Existing worktree of this repository (default: current directory).
+                 Its wth name (Compose project "$WTH_PROJECT-<name>") is the
+                 directory name, suffixed -2, -3… if already taken.
 
-Options : celles de \`wth new\` (\`wth new --help\`).
-Sans effet sur un worktree déjà sous wth : il est laissé tel quel.
+Options: same as \`wth new\` (\`wth new --help\`).
+No effect on a worktree already managed by wth: it is left as is.
 EOF
 )
 
@@ -32,32 +32,32 @@ DIR=
 OPTS=()
 for arg in "$@"; do
   case "$arg" in
-    # Toutes les options de `new` sont des drapeaux sans valeur : on les lui passe
-    # telles quelles, c'est lui qui refuse les inconnues.
+    # All `new` options are valueless flags: pass them through as is, and let it
+    # reject unknown ones.
     -*) OPTS+=("$arg") ;;
     *)
-      # Un second positionnel serait une [base] ou une [branche] de `new`, sans
-      # objet ici : le refuser plutôt que de l'ignorer.
-      [ -z "$DIR" ] || die_usage "un seul dossier attendu (reçu : $DIR, $arg)"
+      # A second positional would be a [base] or [branch] for `new`, meaningless
+      # here: reject it rather than ignore it.
+      [ -z "$DIR" ] || die_usage "only one directory expected (got: $DIR, $arg)"
       DIR=$arg
       ;;
   esac
 done
 : "${DIR:=.}"
 
-[ -d "$DIR" ] || die "dossier introuvable : $DIR"
-DEST=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || die "$DIR n'est pas dans un dépôt git"
-[ "$DEST" != "$MAIN" ] || die "refus : $DEST est le checkout principal"
-worktree_paths | grep -qxF "$DEST" || die "$DEST n'est pas un worktree de $MAIN"
+[ -d "$DIR" ] || die "directory not found: $DIR"
+DEST=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || die "$DIR is not inside a git repository"
+[ "$DEST" != "$MAIN" ] || die "refusing: $DEST is the main checkout"
+worktree_paths | grep -qxF "$DEST" || die "$DEST is not a worktree of $MAIN"
 
 if [ -n "$(wt_meta "$DEST" WTH_SLOT)" ]; then
-  ok "$DEST est déjà sous wth (slot $(wt_meta "$DEST" WTH_SLOT)) — rien à faire"
+  ok "$DEST is already managed by wth (slot $(wt_meta "$DEST" WTH_SLOT)) — nothing to do"
   exit 0
 fi
 
-# Nom = celui du dossier, réduit à ce que `wth new` accepte. Deux outils peuvent
-# nommer pareil (« bank » chez Paseo et chez wth) : le nom fixe le projet Compose,
-# donc il doit rester unique parmi les worktrees du dépôt.
+# Name = the directory name, reduced to what `wth new` accepts. Two tools may pick the
+# same name ("bank" in Paseo and in wth): the name sets the Compose project, so it
+# must stay unique among the repository's worktrees.
 BASE_NAME=$(basename "$DEST" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^[^A-Za-z0-9]*//; s/-*$//')
 [ -n "$BASE_NAME" ] || BASE_NAME=adopted
 declare -A taken=()

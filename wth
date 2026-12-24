@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 #
-# wth — worktrees de dev isolés : une branche, une stack Docker, ses propres ports.
+# wth — isolated dev worktrees: one branch, one Docker stack, its own ports.
 #
-# Ce fichier n'est qu'un aiguilleur : chaque sous-commande est un script de commands/,
-# les helpers communs vivent dans lib/common.sh. Un projet peut ajouter ses propres
-# sous-commandes dans <projet>/.wth/commands/ (voir docs/configuration.md).
+# This file is only a dispatcher: each subcommand is a script in commands/, shared
+# helpers live in lib/common.sh. A project can add its own subcommands in
+# <project>/.wth/commands/ (see docs/configuration.md).
 #
 set -euo pipefail
 
-# Résolution du lien symbolique posé par install.sh (~/.local/bin/wth → dépôt).
+# Resolve the symlink created by install.sh (~/.local/bin/wth → repo).
 WTH_HOME=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 
-# Exportés pour les sous-commandes (y compris celles d'un projet) : elles sourcent
-# "$WTH_LIB/common.sh" et s'appellent entre elles via "$WTH" <cmd>.
+# Exported for subcommands (project ones included): they source
+# "$WTH_LIB/common.sh" and call each other via "$WTH" <cmd>.
 export WTH="$WTH_HOME/wth"
 export WTH_LIB="$WTH_HOME/lib"
 
-# Dossier .wth/ du projet courant, s'il existe (worktree courant, sinon principal).
+# The current project's .wth/ directory, if any (current worktree, else main checkout).
 project_dir() {
   local top main
   top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
@@ -30,27 +30,27 @@ project_dir() {
 
 PROJECT_WTH=$(project_dir)
 
-# Description d'une commande = sa ligne d'en-tête "# <cmd> — <description>".
+# A command's description = its header line "# <cmd> — <description>".
 describe() { sed -n 's/^# [a-z][a-z0-9-]* — //p' "$1" | head -1; }
 
 main_usage() {
   cat <<'EOF'
-wth — worktrees de dev isolés : une branche, une stack Docker, ses propres ports.
+wth — isolated dev worktrees: one branch, one Docker stack, its own ports.
 
-usage: wth <commande> [arguments]
+usage: wth <command> [arguments]
 
-  init                         crée .wth/config dans le projet courant (modèle commenté)
-  new <nom> [base] [branche]   crée un worktree prêt à l'emploi (seeds, .env, ports, DB)
-  adopt [dossier]              passe sous wth un worktree créé par un autre outil (Paseo…)
-  ls [--all] [--size]          liste les worktrees (--all : tous les projets) et leurs ports
-  rm <nom>                     détruit un worktree (stack + volumes + dossier)
-  prune [-n] [-f]              supprime les worktrees déjà intégrés à la base
-  db-clone <cible>             (re)copie une base Postgres entre worktrees
-  claude-hook <action>         branche les worktrees de Claude Code sur wth (setup)
+  init                         create .wth/config in the current project (commented template)
+  new <name> [base] [branch]   create a ready-to-use worktree (seeds, .env, ports, DB)
+  adopt [dir]                  bring a worktree created by another tool (Paseo…) under wth
+  ls [--all] [--size]          list worktrees (--all: every project) and their ports
+  rm <name>                    destroy a worktree (stack + volumes + directory)
+  prune [-n] [-f]              remove worktrees already merged into the base
+  db-clone <target>            (re)copy a Postgres database between worktrees
+  claude-hook <action>         hook Claude Code worktrees into wth (setup)
 EOF
   if [ -n "$PROJECT_WTH" ] && [ -d "$PROJECT_WTH/commands" ]; then
     local f
-    printf '\nCommandes du projet (%s/commands) :\n\n' "$PROJECT_WTH"
+    printf '\nProject commands (%s/commands):\n\n' "$PROJECT_WTH"
     for f in "$PROJECT_WTH"/commands/*; do
       [ -x "$f" ] || continue
       printf '  %-28s %s\n' "$(basename "$f")" "$(describe "$f")"
@@ -58,8 +58,8 @@ EOF
   fi
   cat <<EOF
 
-\`wth <commande> --help\` détaille les options de chacune.
-Configurer un projet : $WTH_HOME/docs/configuration.md
+\`wth <command> --help\` details each command's options.
+Configuring a project: $WTH_HOME/docs/configuration.md
 EOF
 }
 
@@ -77,8 +77,8 @@ case "$cmd" in
     ;;
 esac
 
-# Une commande du projet masque une commande intégrée du même nom : c'est voulu, un
-# projet peut ainsi remplacer db-clone par sa propre version (MySQL…).
+# A project command shadows a built-in command of the same name: on purpose, so a
+# project can replace db-clone with its own version (MySQL…).
 for dir in "${PROJECT_WTH:+$PROJECT_WTH/commands}" "$WTH_HOME/commands"; do
   [ -n "$dir" ] || continue
   if [ -x "$dir/$cmd" ] && [ -f "$dir/$cmd" ]; then
@@ -86,6 +86,6 @@ for dir in "${PROJECT_WTH:+$PROJECT_WTH/commands}" "$WTH_HOME/commands"; do
   fi
 done
 
-printf '\033[31merror:\033[0m commande inconnue : %s\n\n' "$cmd" >&2
+printf '\033[31merror:\033[0m unknown command: %s\n\n' "$cmd" >&2
 main_usage >&2
 exit 1

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# init — crée .wth/config dans le projet courant à partir du modèle commenté.
+# init — create .wth/config in the current project from the commented template.
 #
 set -euo pipefail
 
@@ -11,29 +11,29 @@ USAGE=$(
   cat <<'EOF'
 usage: wth init
 
-Crée <racine du worktree courant>/.wth/config à partir du modèle commenté, à adapter
-puis versionner. Refuse d'écraser une config existante.
+Creates <current worktree root>/.wth/config from the commented template, to adapt
+then commit. Refuses to overwrite an existing config.
 EOF
 )
 
 handle_help "$@"
-[ $# -eq 0 ] || die_usage "init ne prend pas d'argument"
+[ $# -eq 0 ] || die_usage "init takes no arguments"
 
 TARGET="$HERE/.wth/config"
-[ -e "$TARGET" ] && die "$TARGET existe déjà"
+[ -e "$TARGET" ] && die "$TARGET already exists"
 
 mkdir -p "$HERE/.wth"
 cp "$WTH_LIB/../templates/config" "$TARGET"
-ok "créé : $TARGET"
+ok "created: $TARGET"
 
 if ! git -C "$HERE" check-ignore -q .env; then
-  info "attention : .env n'est pas gitignoré — wth y écrit les secrets recopiés du principal"
+  info "warning: .env is not gitignored — wth writes secrets copied from the main checkout into it"
 fi
 
 cat <<EOF
 
-À faire ensuite :
-  1. Adapter $TARGET (référence : $(cd "$WTH_LIB/.." && pwd)/docs/configuration.md)
-  2. Faire lire les ports au compose avec un défaut : "\${APP_PORT:-4000}:4000"
-  3. Tester : wth new essai --no-seed && wth ls && wth rm essai --delete-branch
+Next:
+  1. Adapt $TARGET (reference: $(cd "$WTH_LIB/.." && pwd)/docs/configuration.md)
+  2. Make compose read the ports with a default: "\${APP_PORT:-4000}:4000"
+  3. Test: wth new trial --no-seed && wth ls && wth rm trial --delete-branch
 EOF

@@ -1,72 +1,71 @@
 ---
 name: wth
-description: Worktrees de dev isolés avec wth — une branche, une stack Docker Compose, ses propres ports et sa base par worktree. À utiliser dans tout dépôt qui contient un `.wth/config` (dans le checkout courant ou le principal) dès qu'il s'agit de créer, lister ou supprimer un worktree, travailler sur plusieurs branches en parallèle, isoler un agent ou un sous-agent, démarrer la stack d'un worktree, trouver ses ports ou resynchroniser sa base. Aussi pour brancher un nouveau projet sur wth (`wth init`).
+description: Isolated dev worktrees with wth — one branch, one Docker Compose stack, its own ports and its own database per worktree. Use in any repo that contains a `.wth/config` (in the current checkout or the main one) whenever the task is to create, list or remove a worktree, work on several branches in parallel, isolate an agent or subagent, run agents in parallel without port or database conflicts, start a worktree's stack, find its ports, clean up old worktrees, or resync its database. Also use to set up a new project with wth (`wth init`).
 ---
 
 # wth
 
-wth crée des worktrees git **isolés** : chacun a sa branche, son projet Docker Compose,
-ses ports (décalés d'un numéro de slot) et une copie des données et des bases du
-checkout principal. Un worktree créé hors de wth partage les ports et la base du
-principal : les deux stacks se marchent dessus.
+wth creates **isolated** git worktrees: each one has its own branch, its own Docker
+Compose project, its own ports (offset by a slot number) and a copy of the main
+checkout's data and databases. A worktree created outside wth shares the main checkout's
+ports and database: the two stacks step on each other.
 
-**Le dépôt est sous wth** s'il y a un `.wth/config` à la racine du checkout courant ou
-du checkout principal (`git worktree list | head -1`). Sinon, ce skill ne s'applique pas,
-sauf pour brancher le projet (voir la fin).
+**The repo is managed by wth** if there is a `.wth/config` at the root of the current
+checkout or of the main checkout (`git worktree list | head -1`). Otherwise this skill
+does not apply, except for setting up the project (see the end).
 
-## Créer un worktree
+## Creating a worktree
 
-- `wth new <nom> [base] [branche]` crée `../<principal>-<nom>` sur la branche `<nom>`
-  (reprise si elle existe déjà en local ou sur origin). `wth new --help` liste les
-  options, y compris celles du projet (`--no-db`, `--no-seed`, …).
-- **Jamais `git worktree add` à la main** dans un dépôt sous wth.
-- `EnterWorktree`, `claude --worktree` et les sous-agents en `isolation: "worktree"` ne
-  passent par wth que si les hooks sont installés : `.claude/settings.local.json`
-  contient `wth claude-hook`. Sans eux, utiliser `wth new` et travailler dans le dossier
-  créé, ou proposer `wth claude-hook setup` à l'utilisateur.
-- Un worktree créé par un autre outil (Paseo, Beluga… : absent de `wth ls` ou sans
-  slot) partage ports et base avec le principal : `wth adopt <dossier>` le passe sous
-  wth sans le déplacer. Le README de wth montre le branchement de leurs scripts.
-- `wth new` dure (copie de données, clonage de base) : le lancer une fois, et lire son
-  récapitulatif plutôt que de le relancer.
-- **Montrer à l'utilisateur les lignes `durées`, `disque` et `volumes`** du
-  récapitulatif (temps par étape : git, seed, base, hook ; taille des fichiers, dont la
-  part propre sur btrfs ; taille des volumes Docker), telles quelles, dans le message
-  qui annonce le worktree. Si le worktree vient du hook (`EnterWorktree`,
-  `--worktree`, sous-agent isolé), ce récapitulatif n'est visible ni par toi ni par
-  l'utilisateur : le lire avec
-  `grep -E '^ +(durées|disque|volumes) ' "$(git -C <dossier> rev-parse --absolute-git-dir)/wth-new.log"`.
+- `wth new <name> [base] [branch]` creates `../<main>-<name>` on branch `<name>`
+  (reused if it already exists locally or on origin). `wth new --help` lists the
+  options, including the project's (`--no-db`, `--no-seed`, …).
+- **Never run `git worktree add` by hand** in a repo managed by wth.
+- `EnterWorktree`, `claude --worktree` and subagents with `isolation: "worktree"` only go
+  through wth if the hooks are installed: `.claude/settings.local.json` contains
+  `wth claude-hook`. Without them, use `wth new` and work in the created directory, or
+  suggest `wth claude-hook setup` to the user.
+- A worktree created by another tool (Paseo, Beluga…: missing from `wth ls` or without a
+  slot) shares ports and database with the main checkout: `wth adopt <dir>` brings it
+  under wth without moving it. The wth README shows how to wire up their scripts.
+- `wth new` takes a while (data copy, database clone): run it once, and read its summary
+  instead of rerunning it.
+- **Show the user the `timings`, `disk` and `volumes` lines** of the summary (time per
+  step: git, seed, db, hook; size of the files, including the exclusive share on
+  btrfs; size of the Docker volumes), verbatim, in the message announcing the worktree.
+  If the worktree came from the hook (`EnterWorktree`, `--worktree`, isolated subagent),
+  neither you nor the user can see that summary: read it with
+  `grep -E '^ +(timings|disk|volumes) ' "$(git -C <dir> rev-parse --absolute-git-dir)/wth-new.log"`.
 
-## Travailler dans un worktree
+## Working in a worktree
 
-- **Ports** : `wth ls` (tableau de tous les worktrees) ou le bloc wth à la fin du `.env`
-  du worktree. Ne jamais supposer les ports par défaut du projet : ce sont ceux du
-  principal.
-- **Stack** : elle n'est pas démarrée. `docker compose up -d` **depuis le dossier du
-  worktree** (le `.env` y pose `COMPOSE_PROJECT_NAME`). Jamais `-p` ni `--project-name`,
-  et jamais depuis le principal pour agir sur un worktree.
-- **Base** : clonée depuis le principal, donc avec le schéma du principal. Lancer les
-  migrations de la branche. `wth db-clone .` la recopie depuis le principal (écrase la
-  base du worktree : demander avant si elle contient des données utiles).
+- **Ports**: `wth ls` (table of all worktrees) or the wth block at the end of the
+  worktree's `.env`. Never assume the project's default ports: those belong to the main
+  checkout.
+- **Stack**: it is not started. Run `docker compose up -d` **from the worktree
+  directory** (its `.env` sets `COMPOSE_PROJECT_NAME`). Never `-p` or `--project-name`,
+  and never from the main checkout to act on a worktree.
+- **Database**: cloned from the main checkout, so it has the main checkout's schema. Run
+  the branch's migrations. `wth db-clone .` recopies it from the main checkout
+  (overwrites the worktree's database: ask first if it holds useful data).
 
-## Supprimer un worktree
+## Removing a worktree
 
-- `wth rm <nom>` : arrête la stack, supprime volumes, images propres au worktree et
-  dossier. **Jamais `rm -rf` ni `git worktree remove`** : conteneurs et volumes
-  resteraient orphelins. **Jamais avec sudo.**
-- Sans `--force`, `wth rm` refuse s'il reste du travail non committé : c'est voulu. Ne
-  passer `--force` qu'avec l'accord explicite de l'utilisateur.
-- `--delete-branch` supprime la branche (`git branch -D`) : seulement si elle est
-  fusionnée ou si l'utilisateur le demande.
-- Claude Code ne supprime **jamais** les worktrees de ses sous-agents et workflows. Après
-  avoir récupéré leur travail, les lister avec `wth ls` et proposer `wth rm`.
-- Ménage : `wth prune -n` liste les worktrees supprimables (branche intégrée à la base,
-  aucun travail local, stack arrêtée) et la raison de garder les autres. Le montrer à
-  l'utilisateur ; `wth prune -f` seulement avec son accord (sans terminal, `wth prune`
-  refuse faute de confirmation). Faire `git fetch` avant : la base est lue sur origin.
+- `wth rm <name>`: stops the stack, removes the volumes, the worktree's own images and
+  the directory. **Never `rm -rf` or `git worktree remove`**: containers and volumes
+  would be left orphaned. **Never with sudo.**
+- Without `--force`, `wth rm` refuses if there is uncommitted work: that's intended. Only
+  pass `--force` with the user's explicit agreement.
+- `--delete-branch` deletes the branch (`git branch -D`): only if it is merged or the
+  user asks for it.
+- Claude Code **never** removes its subagents' and workflows' worktrees. After
+  collecting their work, list them with `wth ls` and offer `wth rm`.
+- Cleanup: `wth prune -n` lists removable worktrees (branch landed in the base, no local
+  work, stack stopped) and why the others are kept. Show it to the user; run
+  `wth prune -f` only with their agreement (without a terminal, `wth prune` refuses for
+  lack of confirmation). Run `git fetch` first: the base is read from origin.
 
-## Brancher un projet sur wth
+## Setting up a project with wth
 
-`wth init` crée `.wth/config` (modèle commenté). La référence complète — variables,
-hooks, checklist d'adaptation du compose — est dans `docs/configuration.md` du dépôt
-wth ; `wth help` affiche son chemin. La lire avant d'écrire la config.
+`wth init` creates `.wth/config` (commented template). The full reference — variables,
+hooks, compose adaptation checklist — is in `docs/configuration.md` in the wth repo;
+`wth help` prints its path. Read it before writing the config.

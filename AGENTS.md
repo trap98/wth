@@ -1,51 +1,51 @@
-# wth — notes pour développer l'outil
+# wth — notes for developing the tool
 
-Outil bash générique (aucune dépendance au-delà de bash 4, git, Docker Compose v2). Pour
-**configurer un projet** qui utilise wth, ce n'est pas ici : voir `docs/configuration.md`.
+A generic bash tool (no dependencies beyond bash 4, git, Docker Compose v2). To
+**configure a project** that uses wth, look elsewhere: see `docs/configuration.md`.
 
-## Organisation
+## Layout
 
 ```
-wth                 dispatcher — résout le lien d'install, exporte WTH/WTH_LIB, aiguille
-                    vers <projet>/.wth/commands/<cmd> puis commands/<cmd>. Aucune logique.
-lib/common.sh       helpers (sourcé) + chargement de la config du projet + table des ports
-commands/<cmd>      une sous-commande intégrée = un fichier exécutable
-templates/config    modèle copié par `wth init` (doit rester un bash valide, tout commenté)
-docs/configuration.md  contrat public : variables, hooks, helpers, checklist
-skill/SKILL.md      skill Claude Code (usage de wth par un agent), lié dans ~/.claude/skills/wth
-install.sh          liens symboliques dans ~/.local/bin et ~/.claude/skills
+wth                 dispatcher — resolves the install symlink, exports WTH/WTH_LIB, routes
+                    to <project>/.wth/commands/<cmd> then commands/<cmd>. No logic.
+lib/common.sh       helpers (sourced) + project config loading + port table
+commands/<cmd>      one built-in subcommand = one executable file
+templates/config    template copied by `wth init` (must stay valid bash, fully commented)
+docs/configuration.md  public contract: variables, hooks, helpers, checklist
+skill/SKILL.md      Claude Code skill (how an agent uses wth), linked into ~/.claude/skills/wth
+install.sh          symlinks into ~/.local/bin and ~/.claude/skills
 LICENSE             GPL-3.0-or-later
-docs/demo/          record.sh rejoue la démo du README, render.py la rend en docs/demo.svg
+docs/demo/          record.sh replays the README demo, render.py renders it to docs/demo.svg
 ```
 
 ## Conventions
 
-- Une sous-commande : en-tête `# <cmd> — <description>` en ligne 3 (lu par `wth help`),
-  `set -euo pipefail`, source `"$WTH_LIB/common.sh"`, définit `USAGE` puis appelle
-  `handle_help "$@"` avant tout parsing.
-- Erreurs d'argument → `die_usage`, erreurs d'exécution → `die`. Les options inconnues
-  sont refusées (sinon elles finissent prises pour un argument positionnel).
-- Les commandes s'appellent entre elles via `"$WTH" <cmd>`, jamais par chemin.
-- Messages et commentaires en français ; les commentaires expliquent le **pourquoi**.
-- Sous `set -e`, éviter `[ test ] && action` en dernière commande d'une boucle ou
-  d'une fonction : préférer `if`.
-- La table des ports n'existe qu'une fois (`slot_port`/`port_vars` dans `common.sh`) :
-  `new` et `ls` doivent toujours afficher la même chose.
+- A subcommand: header `# <cmd> — <description>` on line 3 (read by `wth help`),
+  `set -euo pipefail`, sources `"$WTH_LIB/common.sh"`, defines `USAGE` then calls
+  `handle_help "$@"` before any parsing.
+- Argument errors → `die_usage`, runtime errors → `die`. Unknown options are rejected
+  (otherwise they end up taken as a positional argument).
+- Commands call each other via `"$WTH" <cmd>`, never by path.
+- Messages and comments in English; comments explain the **why**.
+- Under `set -e`, avoid `[ test ] && action` as the last command of a loop or a
+  function: prefer `if`.
+- The port table exists only once (`slot_port`/`port_vars` in `common.sh`): `new` and
+  `ls` must always display the same thing.
 
-## Contrat public
+## Public contract
 
-`docs/configuration.md` est l'API : noms des variables `WTH_*`, des hooks, des clés du
-marqueur et des helpers listés. Un changement qui casse une config existante doit être
-signalé dans le message de commit et la doc mise à jour dans le même commit.
+`docs/configuration.md` is the API: names of the `WTH_*` variables, hooks, marker keys
+and listed helpers. A change that breaks an existing config must be flagged in the
+commit message, with the docs updated in the same commit.
 
-## Vérifier
+## Checking
 
 ```sh
 docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:stable \
   wth lib/common.sh commands/* install.sh templates/config
 ```
 
-Test d'intégration sur un dépôt jetable (aucune stack nécessaire) :
+Integration test on a throwaway repo (no stack needed):
 
 ```sh
 d=$(mktemp -d) && cd "$d" && git init -q -b main && git commit -q --allow-empty -m init

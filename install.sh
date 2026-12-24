@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# install.sh — rend `wth` accessible en CLI via un lien symbolique vers ce dépôt.
+# install.sh — makes `wth` available on the command line via a symlink to this repo.
 #
-# Un lien plutôt qu'une copie : un `git pull` dans le dépôt met l'outil à jour.
+# A link rather than a copy: a `git pull` in the repo updates the tool.
 #
 set -euo pipefail
 
-USAGE="usage: ./install.sh [--prefix <dossier>] [--no-skill] [--uninstall]
+USAGE="usage: ./install.sh [--prefix <dir>] [--no-skill] [--uninstall]
 
-  --prefix <dossier>   Dossier bin où poser le lien (défaut : ~/.local/bin).
-  --no-skill           Ne pas installer le skill Claude Code (~/.claude/skills/wth).
-  --uninstall          Retire les liens (CLI et skill)."
+  --prefix <dir>       bin directory for the link (default: ~/.local/bin).
+  --no-skill           Don't install the Claude Code skill (~/.claude/skills/wth).
+  --uninstall          Remove the links (CLI and skill)."
 
 BIN_DIR="$HOME/.local/bin"
 UNINSTALL=false
@@ -38,29 +38,29 @@ done
 
 REPO=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 LINK="$BIN_DIR/wth"
-# Skill Claude Code, lié lui aussi : il suit les mises à jour du dépôt.
+# The Claude Code skill is linked too, so it follows repo updates.
 SKILL_LINK="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/wth"
 
 if $UNINSTALL; then
   for l in "$LINK" "$SKILL_LINK"; do
     if [ -L "$l" ]; then
       rm "$l"
-      echo "✓ lien retiré : $l"
+      echo "✓ link removed: $l"
     else
-      echo "rien à retirer ($l n'est pas un lien)"
+      echo "nothing to remove ($l is not a link)"
     fi
   done
   exit 0
 fi
 
-# Prérequis : bash 4+ (tableaux associatifs), git 2.13+ (--absolute-git-dir),
+# Requirements: bash 4+ (associative arrays), git 2.13+ (--absolute-git-dir),
 # Docker Compose v2 (`docker compose`).
-[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4+ requis" >&2; exit 1; }
-command -v git >/dev/null || { echo "git requis" >&2; exit 1; }
-docker compose version >/dev/null 2>&1 || echo "attention : \`docker compose\` (v2) introuvable — requis à l'usage"
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4+ required" >&2; exit 1; }
+command -v git >/dev/null || { echo "git required" >&2; exit 1; }
+docker compose version >/dev/null 2>&1 || echo "warning: \`docker compose\` (v2) not found — required at runtime"
 
 if [ -e "$LINK" ] && [ ! -L "$LINK" ]; then
-  echo "$LINK existe et n'est pas un lien — abandon" >&2
+  echo "$LINK exists and is not a link — aborting" >&2
   exit 1
 fi
 
@@ -71,15 +71,15 @@ echo "✓ $LINK → $REPO/wth"
 
 if $SKILL; then
   if [ -e "$SKILL_LINK" ] && [ ! -L "$SKILL_LINK" ]; then
-    echo "attention : $SKILL_LINK existe et n'est pas un lien — skill non installé"
+    echo "warning: $SKILL_LINK exists and is not a link — skill not installed"
   else
     mkdir -p "$(dirname "$SKILL_LINK")"
     ln -sfn "$REPO/skill" "$SKILL_LINK"
-    echo "✓ $SKILL_LINK → $REPO/skill (skill Claude Code)"
+    echo "✓ $SKILL_LINK → $REPO/skill (Claude Code skill)"
   fi
 fi
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) echo "attention : $BIN_DIR n'est pas dans le PATH — ajoute-le à ton shell" ;;
+  *) echo "warning: $BIN_DIR is not in PATH — add it in your shell config" ;;
 esac

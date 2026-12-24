@@ -1,230 +1,226 @@
-# Configurer un projet pour wth
+# Configuring a project for wth
 
-Ce document est la référence pour brancher un projet sur `wth`. Il s'adresse surtout aux
-agents (LLM) chargés d'adapter un projet, et sert aussi de doc humaine. Lis-le en entier
-avant d'écrire une config : la plupart des échecs viennent du **compose du projet**, pas
-de la config wth (voir « Checklist d'adaptation »).
+This document is the reference for setting up a project with `wth`. It is aimed mainly at
+agents (LLMs) tasked with adapting a project, and doubles as human documentation. Read it
+in full before writing a config: most failures come from the **project's compose file**,
+not the wth config (see "Project adaptation checklist").
 
-## Modèle mental
+## Mental model
 
-`wth new <nom>` crée `../<principal>-<nom>`, un worktree git avec sa propre branche et
-sa **propre stack Docker Compose**. Trois mécanismes donnent l'isolation :
+`wth new <name>` creates `../<main>-<name>`, a git worktree with its own branch and its
+**own Docker Compose stack**. Three mechanisms provide the isolation:
 
-1. **Projet Compose distinct.** `COMPOSE_PROJECT_NAME=<WTH_PROJECT>-<nom>` est écrit dans
-   le `.env` du worktree. Compose préfixe alors conteneurs, réseau et **volumes nommés**
-   par ce nom : chaque worktree a ses propres volumes (DB, stockage…), sans config.
-2. **Ports décalés.** Chaque worktree reçoit un *slot* N (1, 2, …, le principal étant 0).
-   Chaque port de `WTH_PORTS` vaut `base + N` et est écrit dans le `.env`. Le compose
-   doit **lire ces variables**, sinon deux stacks se battent pour le même port.
-3. **Seeds depuis le principal.** Ce qui n'est pas dans git (deps compilées, base de dev,
-   fichiers uploadés…) est copié depuis le checkout principal : chemins de `WTH_SEED`,
-   bases de `WTH_DBS`, et tout le reste via le hook `wth_post_create`.
+1. **Separate Compose project.** `COMPOSE_PROJECT_NAME=<WTH_PROJECT>-<name>` is written to
+   the worktree's `.env`. Compose then prefixes containers, network and **named volumes**
+   with that name: each worktree gets its own volumes (DB, storage…), with no config.
+2. **Offset ports.** Each worktree gets a *slot* N (1, 2, …, the main checkout being 0).
+   Each port in `WTH_PORTS` becomes `base + N` and is written to `.env`. The compose file
+   must **read these variables**, otherwise two stacks fight over the same port.
+3. **Seeds from the main checkout.** Whatever isn't in git (compiled deps, dev database,
+   uploaded files…) is copied from the main checkout: paths in `WTH_SEED`, databases in
+   `WTH_DBS`, and everything else via the `wth_post_create` hook.
 
-Un slot est sauté si l'un de ses ports est déjà pris sur l'hôte (autre projet, service
-système) : deux projets sous wth ne se marchent pas dessus.
+A slot is skipped if any of its ports is already taken on the host (another project, a
+system service): two wth-managed projects don't step on each other.
 
-## Fichiers côté projet
+## Project-side files
 
 ```
-<projet>/
+<project>/
   .wth/
-    config            # bash sourcé : variables + fonctions hooks (versionné)
-    commands/<cmd>    # optionnel : sous-commandes propres au projet (`wth <cmd>`)
+    config            # sourced bash: variables + hook functions (committed)
+    commands/<cmd>    # optional: project-specific subcommands (`wth <cmd>`)
 ```
 
-- `wth init` crée `.wth/config` à partir d'un modèle commenté.
-- La config est lue dans le worktree courant, sinon dans le principal.
-- Le marqueur d'un worktree (slot, nom, branche, projet Compose) est stocké dans
-  `.git/worktrees/<id>/wth-meta`, pas dans l'arbre de travail. Il n'y a rien à gitignorer
-  pour wth. En revanche, `.env` **doit** être gitignoré, puisque wth y recopie les secrets
-  du principal.
+- `wth init` creates `.wth/config` from a commented template.
+- The config is read from the current worktree, otherwise from the main checkout.
+- A worktree's marker (slot, name, branch, Compose project) is stored in
+  `.git/worktrees/<id>/wth-meta`, not in the working tree. There is nothing to gitignore
+  for wth. On the other hand, `.env` **must** be gitignored, since wth copies the main
+  checkout's secrets into it.
 
-## Référence des variables (`.wth/config`)
+## Variable reference (`.wth/config`)
 
-Toutes sont optionnelles. Les tableaux sont des tableaux bash : `VAR=(a b "c d")`.
+All are optional. Arrays are bash arrays: `VAR=(a b "c d")`.
 
-| Variable | Type | Défaut | Effet |
+| Variable | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `WTH_PROJECT` | chaîne | nom du dossier principal, en minuscules | Préfixe du projet Compose : `<WTH_PROJECT>-<nom>`. |
-| `WTH_DEFAULT_BASE` | ref git | branche par défaut d'`origin`, sinon branche du principal | Base d'une nouvelle branche si `[base]` est omis. |
-| `WTH_PORTS` | tableau `VAR=port` | `()` | Ports host. Dans le worktree au slot N, `VAR=port+N` est écrit dans `.env` et exporté pour les hooks. Noms en `MAJUSCULES`, suffixe `_PORT` conseillé (`wth ls` l'abrège). |
-| `WTH_OPTIONS` | tableau `"nom\|description"` | `()` | Options en plus de `wth new` : `--nom` pose `WTH_OPT_NOM=true` (tirets → `_`). Sont affichées dans `wth new --help`. |
-| `WTH_SEED` | tableau `"chemin"` ou `"chemin\|option"` | `()` | Chemins relatifs copiés depuis le principal (`cp -a --reflink=auto`). Le contenu d'un dossier est fusionné dans le dossier cible s'il existe déjà (dossier versionné avec un `.gitkeep`). Une entrée est sautée si `--option` est passé ; `--no-seed` les saute toutes. |
-| `WTH_MKDIRS` | tableau de chemins | `()` | Dossiers créés vides, par exemple la cible d'un bind mount que Docker créerait sinon en root. |
-| `WTH_RECLAIM_DIRS` | tableau de chemins | `()` | Dossiers que des conteneurs root peuvent remplir. `wth rm` les re-chowne via un conteneur alpine avant de supprimer, sans sudo. |
-| `WTH_DB_SERVICE` | chaîne | vide | Service Compose Postgres. Vide = pas de clonage de base. |
-| `WTH_DB_USER` | chaîne | `postgres` | Superutilisateur pour `pg_dump`/`psql` dans le conteneur. |
-| `WTH_DBS` | tableau | `()` | Bases clonées par `wth new` et par défaut par `wth db-clone`. |
-| `WTH_CLAUDE_NEW_ARGS` | tableau | `()` | Options passées à `wth new` quand Claude Code crée le worktree (`wth claude-hook create`), par exemple `(--no-db)`. Voir le README, « Avec Claude Code ». |
+| `WTH_PROJECT` | string | main checkout's directory name, lowercased | Compose project prefix: `<WTH_PROJECT>-<name>`. |
+| `WTH_DEFAULT_BASE` | git ref | `origin`'s default branch, otherwise the main checkout's branch | Base for a new branch when `[base]` is omitted. |
+| `WTH_PORTS` | array of `VAR=port` | `()` | Host ports. In the worktree at slot N, `VAR=port+N` is written to `.env` and exported for hooks. Names in `UPPERCASE`; a `_PORT` suffix is recommended (`wth ls` abbreviates it). |
+| `WTH_OPTIONS` | array of `"name\|description"` | `()` | Extra `wth new` options: `--name` sets `WTH_OPT_NAME=true` (dashes → `_`). Shown in `wth new --help`. |
+| `WTH_SEED` | array of `"path"` or `"path\|option"` | `()` | Relative paths copied from the main checkout (`cp -a --reflink=auto`). A directory's contents are merged into the target directory if it already exists (committed directory with a `.gitkeep`). An entry is skipped if `--option` is passed; `--no-seed` skips them all. |
+| `WTH_MKDIRS` | array of paths | `()` | Directories created empty, e.g. the target of a bind mount that Docker would otherwise create as root. |
+| `WTH_RECLAIM_DIRS` | array of paths | `()` | Directories that root containers may fill. `wth rm` chowns them back via an alpine container before removing, without sudo. |
+| `WTH_DB_SERVICE` | string | empty | Postgres Compose service. Empty = no database cloning. |
+| `WTH_DB_USER` | string | `postgres` | Superuser for `pg_dump`/`psql` inside the container. |
+| `WTH_DBS` | array | `()` | Databases cloned by `wth new` and, by default, by `wth db-clone`. |
+| `WTH_CLAUDE_NEW_ARGS` | array | `()` | Options passed to `wth new` when Claude Code creates the worktree (`wth claude-hook create`), e.g. `(--no-db)`. See the README, "With Claude Code". |
 
-Le `.env` d'un worktree est la copie de celui du principal, suivie d'un bloc ajouté par
-wth (la dernière définition gagne avec Compose) :
+A worktree's `.env` is a copy of the main checkout's, followed by a block added by wth
+(with Compose, the last definition wins):
 
 ```
-COMPOSE_PROJECT_NAME=<WTH_PROJECT>-<nom>
-<VAR>=<port+N>            # une ligne par entrée de WTH_PORTS
-<sortie de wth_env>       # si le hook existe
+COMPOSE_PROJECT_NAME=<WTH_PROJECT>-<name>
+<VAR>=<port+N>            # one line per WTH_PORTS entry
+<wth_env output>          # if the hook exists
 ```
 
-## Hooks (fonctions optionnelles dans `.wth/config`)
+## Hooks (optional functions in `.wth/config`)
 
-Ce sont des fonctions bash définies dans la config.
+These are bash functions defined in the config.
 
-| Hook | Appelé par | Moment | cwd | Sortie | Échec |
+| Hook | Called by | When | cwd | Output | Failure |
 | --- | --- | --- | --- | --- | --- |
-| `wth_env` | `new` | à l'écriture du `.env` | celui de l'appelant | ses lignes stdout sont ajoutées au `.env` | interrompt `new` |
-| `wth_post_create` | `new` | après seeds, `.env`, dossiers et clonage DB | le worktree | affichée telle quelle | signalé, le worktree reste créé |
-| `wth_pre_rm` | `rm` (et `prune`, qui passe par `rm`) | avant `compose down -v --rmi local` | le worktree | affichée | signalé, la suppression continue |
-| `wth_next_steps` | `new` | dans le résumé final | celui de l'appelant | une étape par ligne | — |
+| `wth_env` | `new` | when writing `.env` | the caller's | its stdout lines are appended to `.env` | aborts `new` |
+| `wth_post_create` | `new` | after seeds, `.env`, directories and DB cloning | the worktree | shown as is | reported, the worktree stays created |
+| `wth_pre_rm` | `rm` (and `prune`, which goes through `rm`) | before `compose down -v --rmi local` | the worktree | shown | reported, removal continues |
+| `wth_next_steps` | `new` | in the final summary | the caller's | one step per line | — |
 
-Environnement disponible dans tous les hooks :
+Environment available in every hook:
 
-| Variable | Contenu |
+| Variable | Content |
 | --- | --- |
-| `WTH_NAME` | nom court du worktree |
-| `WTH_DEST` | chemin absolu du worktree |
-| `WTH_MAIN` | chemin absolu du checkout principal (source des seeds) |
-| `WTH_SLOT` | numéro de slot |
-| `WTH_BRANCH` | branche checkoutée |
-| `WTH_COMPOSE_PROJECT` | nom du projet Compose |
-| `<VAR>` de `WTH_PORTS` | port du slot (`new` uniquement) |
-| `WTH_OPT_<NOM>` | `true`/`false` pour chaque option de `WTH_OPTIONS` (`new` uniquement) |
-| `WTH` | chemin du dispatcher : `"$WTH" <cmd>` appelle une autre commande wth |
+| `WTH_NAME` | short name of the worktree |
+| `WTH_DEST` | absolute path of the worktree |
+| `WTH_MAIN` | absolute path of the main checkout (seed source) |
+| `WTH_SLOT` | slot number |
+| `WTH_BRANCH` | checked-out branch |
+| `WTH_COMPOSE_PROJECT` | Compose project name |
+| `<VAR>` from `WTH_PORTS` | the slot's port (`new` only) |
+| `WTH_OPT_<NAME>` | `true`/`false` for each option in `WTH_OPTIONS` (`new` only) |
+| `WTH` | path of the dispatcher: `"$WTH" <cmd>` calls another wth command |
 
-Plus les fonctions de `lib/common.sh` (voir plus bas), notamment `wth_opt <nom>`.
+Plus the functions from `lib/common.sh` (see below), notably `wth_opt <name>`.
 
-Points d'attention :
-- `wth_post_create` et `wth_pre_rm` tournent sous `if`, ce qui **désactive `set -e`** dans
-  la fonction. Propage les échecs explicitement (`cmd || return 1`) ou fais de l'appel
-  fautif la dernière commande.
-- `wth_env` tourne avant la création de la stack : il ne doit **rien démarrer**, juste
-  écrire des lignes `CLE=valeur`.
-- Les hooks s'exécutent à chaque `wth new` ou `wth rm`. Garde-les idempotents et rapides,
-  et mets un traitement long (copie de gigaoctets) dans une commande de projet que le hook
-  appelle, pour qu'on puisse le relancer seul.
+Watch out for:
+- `wth_post_create` and `wth_pre_rm` run under `if`, which **disables `set -e`** inside
+  the function. Propagate failures explicitly (`cmd || return 1`) or make the failing
+  call the last command.
+- `wth_env` runs before the stack is created: it must **not start anything**, only print
+  `KEY=value` lines.
+- Hooks run on every `wth new` or `wth rm`. Keep them idempotent and fast, and put any
+  long-running work (copying gigabytes) in a project command that the hook calls, so it
+  can be rerun on its own.
 
-## Commandes de projet (`.wth/commands/<cmd>`)
+## Project commands (`.wth/commands/<cmd>`)
 
-Pour un seed lourd ou spécifique (stockage objet, fixtures, index de recherche…), écris
-une sous-commande exécutable. Elle devient `wth <cmd>`, apparaît dans `wth help`, et
-**masque** une commande intégrée du même nom : un projet MySQL peut ainsi fournir son
-propre `db-clone`.
+For a heavy or project-specific seed (object storage, fixtures, search index…), write an
+executable subcommand. It becomes `wth <cmd>`, shows up in `wth help`, and **overrides** a
+built-in command of the same name: a MySQL project can ship its own `db-clone` this way.
 
-Squelette à respecter :
+Skeleton to follow:
 
 ```bash
 #!/usr/bin/env bash
 #
-# assets-clone — recopie le volume d'assets d'un worktree vers un autre
+# assets-clone — copy the assets volume from one worktree to another
 #
 set -euo pipefail
 
 # shellcheck source=/dev/null
-source "${WTH_LIB:?à lancer via wth assets-clone}/common.sh"
+source "${WTH_LIB:?run via wth assets-clone}/common.sh"
 
 USAGE=$(
   cat <<'EOF'
-usage: wth assets-clone <cible> [--from <source>]
+usage: wth assets-clone <target> [--from <source>]
 EOF
 )
 
 handle_help "$@"
-[ $# -ge 1 ] || die_usage "cible manquante"
-# … parse des arguments, puis :
+[ $# -ge 1 ] || die_usage "missing target"
+# … argument parsing, then:
 DEST=$(resolve_wt "$1")
 SRC=$MAIN
 ```
 
-- La ligne 3 `# <cmd> — <description>` (tiret cadratin) sert de description dans
+- Line 3, `# <cmd> — <description>` (em dash), is used as the description in
   `wth help`.
-- `chmod +x` est obligatoire, sinon la commande n'est pas vue.
-- Accepte `<cible>` comme nom court, chemin ou `.` via `resolve_wt`, et `--from` avec la
-  même syntaxe, `$MAIN` par défaut. C'est la convention de toutes les commandes de clonage.
-- Pour viser le conteneur d'un worktree, lance `docker compose` **depuis son dossier**
-  (`(cd "$DEST" && docker compose ps -q <svc>)`). Le nom de projet vient de son `.env`,
-  ne le devine pas.
+- `chmod +x` is required, otherwise the command isn't picked up.
+- Accept `<target>` as a short name, path or `.` via `resolve_wt`, and `--from` with the
+  same syntax, defaulting to `$MAIN`. That is the convention for every clone command.
+- To target a worktree's container, run `docker compose` **from its directory**
+  (`(cd "$DEST" && docker compose ps -q <svc>)`). The project name comes from its `.env`;
+  don't guess it.
 
-## Helpers de `lib/common.sh`
+## `lib/common.sh` helpers
 
-Ils sont disponibles dans les hooks et les commandes de projet.
+Available in hooks and project commands.
 
-| Helper | Rôle |
+| Helper | Purpose |
 | --- | --- |
-| `die msg` / `die_usage msg` | erreur fatale (avec usage pour `die_usage`) |
-| `info msg` / `ok msg` | messages de progression / succès |
-| `handle_help "$@"` | répond à `-h/--help` avec `$USAGE` |
-| `resolve_wt arg` | nom court, chemin ou `.` → chemin absolu d'un worktree existant |
-| `wt_path nom` | chemin qu'aurait le worktree `nom` |
-| `wt_meta <dossier> <CLE>` | lit le marqueur (`WTH_SLOT`, `WTH_NAME`, `WTH_BRANCH`, `WTH_BASE`, `WTH_COMPOSE_PROJECT`) |
-| `worktree_paths` | chemins de tous les worktrees, le principal en premier |
-| `slot_port VAR N` | port `VAR` du slot `N` |
-| `port_vars` | noms des variables de `WTH_PORTS` |
-| `port_busy port` | vrai si le port est déjà pris sur l'hôte |
-| `has_compose dossier` | vrai si le dossier a un fichier compose |
-| `wth_opt nom` | vrai si `--nom` a été passé à `wth new` |
-| `$MAIN`, `$HERE` | checkout principal / racine du worktree courant |
+| `die msg` / `die_usage msg` | fatal error (with usage for `die_usage`) |
+| `info msg` / `ok msg` | progress / success messages |
+| `handle_help "$@"` | answers `-h/--help` with `$USAGE` |
+| `resolve_wt arg` | short name, path or `.` → absolute path of an existing worktree |
+| `wt_path name` | path the worktree `name` would have |
+| `wt_meta <dir> <KEY>` | reads the marker (`WTH_SLOT`, `WTH_NAME`, `WTH_BRANCH`, `WTH_BASE`, `WTH_COMPOSE_PROJECT`) |
+| `worktree_paths` | paths of all worktrees, main checkout first |
+| `slot_port VAR N` | port `VAR` for slot `N` |
+| `port_vars` | names of the `WTH_PORTS` variables |
+| `port_busy port` | true if the port is already taken on the host |
+| `has_compose dir` | true if the directory has a compose file |
+| `wth_opt name` | true if `--name` was passed to `wth new` |
+| `$MAIN`, `$HERE` | main checkout / root of the current worktree |
 
-## Checklist d'adaptation d'un projet
+## Project adaptation checklist
 
-À dérouler dans l'ordre. Chaque point « compose » est une modification du projet,
-pas de wth.
+Go through it in order. Each "compose" item is a change to the project, not to wth.
 
-1. **`.env` gitignoré.** wth y écrit des secrets. `git check-ignore .env` doit répondre.
-2. **Ports host paramétrés.** Chaque `ports:` publié sur l'hôte doit lire une variable
-   avec un défaut égal au port du principal : `"${APP_PORT:-4000}:4000"`, et
-   `"127.0.0.1:${DB_PORT:-5432}:5432"`. Déclare la même variable dans `WTH_PORTS`
-   (`APP_PORT=4000`). Pense aux fichiers d'override (`compose.override.yaml`) : un port
-   en dur dans l'override annule tout.
-3. **Pas de `container_name:`** dans le compose. Un nom fixe interdit deux stacks
-   simultanées. Supprime-le, ou rends-le variable (`${COMPOSE_PROJECT_NAME}-db`).
-4. **Pas de `name:` en dur en tête du compose**, sinon `COMPOSE_PROJECT_NAME` est ignoré.
-   Même chose pour un `external: true` sur un volume ou un réseau qui devrait être propre
-   au worktree.
-5. **`network_mode: host`.** La section `ports:` ne sert plus à rien et l'application
-   écoute directement sur l'hôte. Il faut alors :
-   - lui faire lire son port depuis l'environnement (`PORT: ${APP_PORT:-4000}` dans le
-     compose, et l'app qui lit `PORT`) ;
-   - lui faire joindre les autres services par `localhost:<port décalé>`, en général avec
-     une URL complète générée par `wth_env` :
+1. **`.env` gitignored.** wth writes secrets to it. `git check-ignore .env` must answer.
+2. **Parameterized host ports.** Every `ports:` entry published on the host must read a
+   variable whose default is the main checkout's port: `"${APP_PORT:-4000}:4000"`, and
+   `"127.0.0.1:${DB_PORT:-5432}:5432"`. Declare the same variable in `WTH_PORTS`
+   (`APP_PORT=4000`). Don't forget override files (`compose.override.yaml`): a hard-coded
+   port in the override undoes everything.
+3. **No `container_name:`** in the compose file. A fixed name prevents two stacks from
+   running at once. Remove it, or make it variable (`${COMPOSE_PROJECT_NAME}-db`).
+4. **No hard-coded top-level `name:`** in the compose file, otherwise
+   `COMPOSE_PROJECT_NAME` is ignored. Same for `external: true` on a volume or network
+   that should belong to the worktree.
+5. **`network_mode: host`.** The `ports:` section becomes useless and the app listens
+   directly on the host. You then need to:
+   - make it read its port from the environment (`PORT: ${APP_PORT:-4000}` in the
+     compose file, and the app reading `PORT`);
+   - make it reach the other services via `localhost:<offset port>`, usually with a full
+     URL generated by `wth_env`:
      `echo "DATABASE_URL=ecto://postgres:postgres@localhost:$DB_PORT/app_dev"`.
-     Vérifie que la config de l'app **préfère** cette variable à une URL codée en dur
-     (par exemple `config/runtime.exs` qui lit `DATABASE_URL`, ou `config/dev.exs`).
-   - pour tout ce qui se connecte à l'app depuis l'hôte (CLI, client, navigateur),
-     prévoir un moyen de cibler le port du worktree.
-6. **URLs inter-services.** Dans un réseau Compose normal, `db:5432` reste valable dans
-   chaque stack, il n'y a rien à faire. Seules les URLs vues **depuis l'hôte** utilisent
-   les ports décalés.
-7. **Où vivent les données.**
-   - Un *volume nommé* est isolé automatiquement (préfixé par le projet). Pour une base
-     Postgres, utilise `WTH_DB_SERVICE`/`WTH_DBS`. Pour un autre volume, écris une
-     commande de projet appelée depuis `wth_post_create`.
-   - Un *bind mount relatif* (`./data:/data`) pointe dans le worktree, qui est vide au
-     départ. Copie-le avec `WTH_SEED` s'il est gitignoré, ou crée-le avec `WTH_MKDIRS`.
-     S'il doit être partagé entre worktrees, fais-le pointer vers le principal avec
-     `wth_env` (`echo "DATA_DIR=$WTH_MAIN/data"`), en sachant que plusieurs instances
-     écriront alors dans les mêmes fichiers.
-   - Les dépendances compilées dans un *volume nommé* (`deps:/app/deps`) sont isolées
-     mais vides : soit on accepte une compilation à froid, soit on écrit un seed de
-     volume.
-8. **Ne jamais hardlinker** une dépendance compilée. Une dep native qui recompile dans
-   son arbre corromprait l'inode partagé avec le principal. `WTH_SEED` copie toujours
-   (en CoW si le système de fichiers le permet).
-9. **Fichiers écrits en root** par un conteneur dans un bind mount : liste ces dossiers
-   dans `WTH_RECLAIM_DIRS`. Mieux encore, fais tourner le conteneur avec l'UID de l'hôte
-   (`wth_env` peut écrire `UID`/`GID`).
-10. **Tester** :
+     Check that the app's config **prefers** this variable over a hard-coded URL (for
+     example `config/runtime.exs` reading `DATABASE_URL`, or `config/dev.exs`).
+   - for anything connecting to the app from the host (CLI, client, browser), provide a
+     way to target the worktree's port.
+6. **Inter-service URLs.** On a normal Compose network, `db:5432` stays valid in every
+   stack; nothing to do. Only URLs seen **from the host** use the offset ports.
+7. **Where data lives.**
+   - A *named volume* is isolated automatically (prefixed by the project). For a
+     Postgres database, use `WTH_DB_SERVICE`/`WTH_DBS`. For any other volume, write a
+     project command called from `wth_post_create`.
+   - A *relative bind mount* (`./data:/data`) points into the worktree, which starts out
+     empty. Copy it with `WTH_SEED` if it is gitignored, or create it with `WTH_MKDIRS`.
+     If it must be shared between worktrees, point it at the main checkout with
+     `wth_env` (`echo "DATA_DIR=$WTH_MAIN/data"`), knowing that several instances will
+     then write to the same files.
+   - Compiled dependencies in a *named volume* (`deps:/app/deps`) are isolated but
+     empty: either accept a cold compile, or write a volume seed.
+8. **Never hardlink** a compiled dependency. A native dep that recompiles in its tree
+   would corrupt the inode shared with the main checkout. `WTH_SEED` always copies (CoW
+   if the filesystem supports it).
+9. **Files written as root** by a container into a bind mount: list those directories in
+   `WTH_RECLAIM_DIRS`. Better yet, run the container with the host's UID (`wth_env` can
+   print `UID`/`GID`).
+10. **Test**:
     ```sh
-    wth new essai --no-seed      # puis vérifier le résumé (ports, base)
-    cd ../<principal>-essai && docker compose config | grep -E '^name:|published'
+    wth new trial --no-seed      # then check the summary (ports, database)
+    cd ../<main>-trial && docker compose config | grep -E '^name:|published'
     docker compose up -d && docker compose ps
-    cd - && wth rm essai --delete-branch
+    cd - && wth rm trial --delete-branch
     ```
-    Sur un projet en `network_mode: host`, `published` ne montre rien : vérifie plutôt
-    que l'app répond sur `http://localhost:$APP_PORT`.
+    On a `network_mode: host` project, `published` shows nothing: check instead that the
+    app responds on `http://localhost:$APP_PORT`.
 
-## Exemples
+## Examples
 
-### Minimal (app web + Postgres en réseau Compose)
+### Minimal (web app + Postgres on a Compose network)
 
 ```bash
 WTH_DEFAULT_BASE=main
@@ -234,15 +230,15 @@ WTH_DB_SERVICE=db
 WTH_DBS=(app_development)
 ```
 
-### Phoenix, deps sur l'hôte, options de seed, stockage objet
+### Phoenix, deps on the host, seed options, object storage
 
 ```bash
-WTH_PROJECT=monapp
+WTH_PROJECT=myapp
 WTH_DEFAULT_BASE=preprod
 WTH_PORTS=(APP_PORT=4000 DB_PORT=5432 S3_PORT=3900)
 WTH_OPTIONS=(
-  "no-build|Ne pas copier _build/ — compile à froid"
-  "no-s3|Ne pas cloner le stockage objet"
+  "no-build|Don't copy _build/ — cold compile"
+  "no-s3|Don't clone object storage"
 )
 WTH_SEED=(deps "_build|no-build" assets/node_modules)
 WTH_MKDIRS=(uploads)
@@ -266,9 +262,9 @@ wth_next_steps() {
 }
 ```
 
-### App en `network_mode: host`
+### App with `network_mode: host`
 
-Le compose lit `PORT: ${APP_PORT:-4000}` pour l'app et publie la base sur
+The compose file reads `PORT: ${APP_PORT:-4000}` for the app and publishes the database on
 `"127.0.0.1:${DB_PORT:-5432}:5432"`.
 
 ```bash
@@ -281,28 +277,28 @@ wth_env() {
 }
 ```
 
-## Ce que wth ne fait pas
+## What wth doesn't do
 
-- Il ne démarre pas la stack applicative, pour te laisser le choix de ce que tu lances.
-  Il démarre seulement le service de base le temps du clonage.
-- Il ne lance pas les migrations. Une base clonée porte le schéma du principal : lance
-  ensuite les migrations de la branche.
-- Il ne rebase pas une branche reprise : `pull --ff-only` seulement, une divergence est
-  signalée et laissée en l'état.
-- Il ne partage aucun service entre worktrees : l'isolation est totale, au prix de
-  l'espace disque.
-- Il n'isole pas une image taguée. Un service avec `image:` et `build:` construit le
-  même tag dans tous les worktrees : une branche qui change le `Dockerfile` le remplace
-  pour les autres. Sans `image:`, Compose nomme l'image `<projet>-<service>`, elle est
-  propre au worktree et `wth rm` la supprime.
+- It doesn't start the application stack, so you choose what to run. It only starts the
+  database service for the duration of the clone.
+- It doesn't run migrations. A cloned database carries the main checkout's schema: run
+  the branch's migrations afterwards.
+- It doesn't rebase a reused branch: `pull --ff-only` only; a divergence is reported and
+  left as is.
+- It doesn't share any service between worktrees: isolation is total, at the cost of
+  disk space.
+- It doesn't isolate a tagged image. A service with both `image:` and `build:` builds the
+  same tag in every worktree: a branch that changes the `Dockerfile` replaces it for the
+  others. Without `image:`, Compose names the image `<project>-<service>`; it belongs to
+  the worktree and `wth rm` removes it.
 
-## Dépannage
+## Troubleshooting
 
-| Symptôme | Cause probable |
+| Symptom | Likely cause |
 | --- | --- |
-| `port is already allocated` au `docker compose up` | port en dur dans le compose ou l'override (checklist, point 2), ou service démarré hors wth sur un port de slot |
-| Le worktree utilise les conteneurs/volumes du principal | `name:` en dur dans le compose, ou `.env` non lu (`docker compose config \| grep ^name:`) |
-| `db-clone` : « même conteneur » | `COMPOSE_PROJECT_NAME` absent du `.env` cible (worktree créé hors wth) |
-| `wth ls` affiche « hors wth » | worktree créé par `git worktree add` : pas de slot, il utilise les ports du principal |
-| `wth rm` : permission denied | dossier écrit en root absent de `WTH_RECLAIM_DIRS`. Ne pas utiliser sudo : `docker run --rm -v <dir>:/x alpine chown -R $(id -u):$(id -g) /x` |
-| `wth rm` refuse de supprimer | travail non committé dans le worktree, ou fichier généré non gitignoré : commit, gitignore, ou `--force` |
+| `port is already allocated` on `docker compose up` | hard-coded port in the compose file or override (checklist, item 2), or a service started outside wth on a slot's port |
+| The worktree uses the main checkout's containers/volumes | hard-coded `name:` in the compose file, or `.env` not read (`docker compose config \| grep ^name:`) |
+| `db-clone`: "source and target use the same container" | `COMPOSE_PROJECT_NAME` missing from the target's `.env` (worktree created outside wth) |
+| `wth ls` shows "(unmanaged: main's ports)" | worktree created with `git worktree add`: no slot, it uses the main checkout's ports |
+| `wth rm`: permission denied | root-written directory missing from `WTH_RECLAIM_DIRS`. Don't use sudo: `docker run --rm -v <dir>:/x alpine chown -R $(id -u):$(id -g) /x` |
+| `wth rm` refuses to remove | uncommitted work in the worktree, or a generated file not gitignored: commit, gitignore, or `--force` |

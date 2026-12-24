@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# ls — liste les worktrees et les ports/projet Compose alloués à chacun.
+# ls — list worktrees and the ports/Compose project allocated to each.
 #
 set -euo pipefail
 
-# --all marche hors de tout dépôt : à savoir avant de sourcer common.sh, qui sinon
-# exige un dépôt git.
+# --all works outside any repository: this must be known before sourcing common.sh,
+# which otherwise requires a git repository.
 ALL=false
 for arg in "$@"; do
   if [ "$arg" = --all ]; then ALL=true; fi
@@ -19,16 +19,16 @@ USAGE=$(
   cat <<'EOF'
 usage: wth ls [--all] [--size]
 
-Liste tous les worktrees du dépôt avec leur branche, leur slot, leur projet Compose et
-les ports host dérivés du slot (WTH_PORTS). Le checkout principal apparaît en slot 0.
+Lists all worktrees of the repository with their branch, slot, Compose project and
+the host ports derived from the slot (WTH_PORTS). The main checkout shows as slot 0.
 
-  --all   Tous les projets sous wth de la machine, depuis n'importe quel dossier. Un
-          projet y apparaît dès qu'une commande wth y a été lancée ; un projet dont le
-          checkout principal ou le .wth/config a disparu est retiré de la liste.
-  --size  Ajoute la taille sur disque de chaque worktree (sur btrfs : total et part
-          propre, le seed en reflink étant partagé) et celle de ses volumes Docker,
-          mesurée dans les conteneurs démarrés (« 2? » : volumes d'une stack arrêtée).
-          Optionnel car lent : un du par worktree, un docker exec par conteneur.
+  --all   All projects managed by wth on this machine, from any directory. A project
+          appears once a wth command has been run in it; a project whose main
+          checkout or .wth/config has disappeared is removed from the list.
+  --size  Adds the disk size of each worktree (on btrfs: total and exclusive part,
+          since the reflink seed is shared) and that of its Docker volumes,
+          measured in running containers ("2?": volumes of a stopped stack).
+          Optional because slow: one du per worktree, one docker exec per container.
 EOF
 )
 
@@ -38,45 +38,45 @@ for arg in "$@"; do
   case "$arg" in
     --all) ;;
     --size) SIZE=true ;;
-    -*) die_usage "option inconnue : $arg" ;;
-    *) die_usage "ls ne prend pas d'argument" ;;
+    -*) die_usage "unknown option: $arg" ;;
+    *) die_usage "ls takes no arguments" ;;
   esac
 done
 
-# --- Tous les projets ----------------------------------------------------------------
-# Chaque projet est listé par son propre `wth ls`, lancé depuis son principal : il lit
-# sa config (ses ports), et peut même remplacer ls par une commande de projet.
+# --- All projects --------------------------------------------------------------------
+# Each project is listed by its own `wth ls`, run from its main checkout: it reads its
+# config (its ports), and may even replace ls with a project command.
 if $ALL; then
-  [ -s "$WTH_REGISTRY" ] || die "aucun projet connu — un projet s'inscrit à sa première commande wth (ex. \`wth ls\` dans le projet)"
+  [ -s "$WTH_REGISTRY" ] || die "no known project — a project registers on its first wth command (e.g. \`wth ls\` in the project)"
 
   live=()
   while IFS= read -r p; do
     if [ -f "$p/.wth/config" ]; then
       live+=("$p")
     else
-      info "retiré du registre (checkout ou .wth/config disparu) : $p"
+      info "removed from the registry (checkout or .wth/config gone): $p"
     fi
   done < <(awk 'NF && !seen[$0]++' "$WTH_REGISTRY")
 
-  # Réécriture : dédoublonné et purgé. Le fichier temporaire évite de tronquer le
-  # registre si l'écriture échoue en route.
+  # Rewrite: deduplicated and purged. The temporary file avoids truncating the
+  # registry if the write fails midway.
   tmp=$(mktemp "$WTH_REGISTRY.XXXXXX")
   if [ ${#live[@]} -gt 0 ]; then printf '%s\n' "${live[@]}" >"$tmp"; fi
   mv "$tmp" "$WTH_REGISTRY"
 
-  [ ${#live[@]} -gt 0 ] || die "aucun projet sous wth trouvé"
+  [ ${#live[@]} -gt 0 ] || die "no project managed by wth found"
   first=true
   for p in "${live[@]}"; do
     if $first; then first=false; else echo; fi
     printf '\033[1m%s\033[0m  %s\n' "$(basename "$p")" "$p"
-    (cd "$p" && if $SIZE; then "$WTH" ls --size; else "$WTH" ls; fi) || info "wth ls a échoué dans $p"
+    (cd "$p" && if $SIZE; then "$WTH" ls --size; else "$WTH" ls; fi) || info "wth ls failed in $p"
   done
   exit 0
 fi
 
-# --- Projet courant ------------------------------------------------------------------
+# --- Current project -----------------------------------------------------------------
 
-# "APP_PORT=4001 DB_PORT=5433" → "APP=4001 DB=5433" : assez court pour une ligne.
+# "APP_PORT=4001 DB_PORT=5433" → "APP=4001 DB=5433": short enough for one line.
 ports_of() {
   local var out=()
   while IFS= read -r var; do
@@ -85,7 +85,7 @@ ports_of() {
   printf '%s' "${out[*]}"
 }
 
-# Les colonnes de taille s'intercalent avant PORTS, seule colonne de largeur libre.
+# The size columns go before PORTS, the only free-width column.
 row() {
   if $SIZE; then
     printf '%-32s %-30s %4s  %-32s %-30s %-10s %s\n' "$@"
@@ -94,12 +94,12 @@ row() {
   fi
 }
 
-row WORKTREE BRANCHE SLOT PROJET DISQUE VOLUMES PORTS
-row -------- ------- ---- ------ ------ ------- -----
+row WORKTREE BRANCH SLOT PROJECT DISK VOLUMES PORTS
+row -------- ------ ---- ------- ---- ------- -----
 
-# Projet Compose d'un worktree sans marqueur (le principal, ou un worktree fait à la
-# main) : celui que Compose déduit lui-même, COMPOSE_PROJECT_NAME du .env sinon le nom
-# du dossier normalisé. Ne sert qu'à compter ses volumes non montés.
+# Compose project of a worktree without a marker (the main checkout, or a worktree made
+# by hand): the one Compose infers itself, COMPOSE_PROJECT_NAME from .env, otherwise the
+# normalized directory name. Only used to count its unmounted volumes.
 default_project() {
   local name
   name=$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$1/.env" 2>/dev/null | tail -1)
@@ -115,19 +115,19 @@ while IFS= read -r wt; do
   if [ -n "$slot" ]; then
     proj=$(wt_meta "$wt" WTH_COMPOSE_PROJECT)
   elif [ "$wt" = "$MAIN" ]; then
-    slot=0 proj="(principal)"
+    slot=0 proj="(main)"
   else
-    # Worktree créé à la main : pas de marqueur, donc pas de slot ni de ports
-    # attribués — il tourne sur les ports par défaut et entre en collision avec
-    # le principal. Le dire plutôt que de le faire passer pour le principal.
-    slot=0 proj="(hors wth : ports du principal)"
+    # Worktree created by hand: no marker, so no slot or ports assigned — it runs
+    # on the default ports and collides with the main checkout. Say so rather than
+    # passing it off as the main checkout.
+    slot=0 proj="(unmanaged: main's ports)"
   fi
   disk="" vols=""
   if $SIZE; then
-    disk=$(disk_usage "$wt" court)
+    disk=$(disk_usage "$wt" short)
     cproj=$proj
     if [ -z "$(wt_meta "$wt" WTH_SLOT)" ]; then cproj=$(default_project "$wt"); fi
-    vols=$(volume_usage "$wt" "$cproj" court)
+    vols=$(volume_usage "$wt" "$cproj" short)
   fi
   row "$(basename "$wt")" "$branch" "$slot" "$proj" "${disk:-?}" "${vols:--}" "$(ports_of "$slot")"
 done < <(worktree_paths)

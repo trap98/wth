@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 #
-# rm — détruit proprement un worktree créé par `wth new` (stack + volumes + dossier).
+# rm — cleanly destroy a worktree created by `wth new` (stack + volumes + directory).
 #
-# Ordre des opérations :
-#   1. hook wth_pre_rm (best-effort)
-#   2. docker compose down -v --rmi local  (conteneurs, volumes, images construites)
-#   3. reprise de propriété des WTH_RECLAIM_DIRS écrits en root par des conteneurs
-#   4. git worktree remove (refus s'il reste du travail non committé, sauf --force)
-#   5. (optionnel) git branch -D
+# Order of operations:
+#   1. wth_pre_rm hook (best-effort)
+#   2. docker compose down -v --rmi local  (containers, volumes, built images)
+#   3. reclaim ownership of WTH_RECLAIM_DIRS written as root by containers
+#   4. git worktree remove (refuses if uncommitted work remains, unless --force)
+#   5. (optional) git branch -D
 #
 set -euo pipefail
 
@@ -16,20 +16,20 @@ source "$WTH_LIB/common.sh"
 
 USAGE=$(
   cat <<'EOF'
-usage: wth rm <nom> [--delete-branch] [--force]
+usage: wth rm <name> [--delete-branch] [--force]
 
-  <nom>              Nom passé à `wth new` (ou chemin du worktree).
-  --delete-branch    Supprime aussi la branche git (défaut : conservée).
-  --force            Supprime même si le worktree a des changements non committés
-                     (défaut : refus si git détecte du travail non committé).
+  <name>             Name passed to `wth new` (or worktree path).
+  --delete-branch    Also delete the git branch (default: kept).
+  --force            Remove even if the worktree has uncommitted changes
+                     (default: refuse if git detects uncommitted work).
 
-Ne jamais lancer avec sudo : la reprise de propriété des fichiers root passe par un
-conteneur Docker, justement pour l'éviter.
+Never run with sudo: reclaiming root-owned files goes through a Docker container
+precisely to avoid it.
 EOF
 )
 
 handle_help "$@"
-[ $# -ge 1 ] || die_usage "nom manquant"
+[ $# -ge 1 ] || die_usage "missing name"
 
 DELETE_BRANCH=false
 FORCE=false
@@ -38,16 +38,16 @@ for arg in "$@"; do
   case "$arg" in
     --delete-branch) DELETE_BRANCH=true ;;
     --force) FORCE=true ;;
-    -*) die_usage "option inconnue : $arg" ;;
+    -*) die_usage "unknown option: $arg" ;;
     *) POSITIONAL+=("$arg") ;;
   esac
 done
 set -- "${POSITIONAL[@]}"
 
 DEST=$(resolve_wt "$1")
-[ "$DEST" != "$MAIN" ] || die "refus de supprimer le checkout principal ($MAIN)"
+[ "$DEST" != "$MAIN" ] || die "refusing to remove the main checkout ($MAIN)"
 
-# Lu avant la suppression : le marqueur vit dans le git-dir du worktree.
+# Read before removal: the marker lives in the worktree's git-dir.
 BRANCH=$(wt_meta "$DEST" WTH_BRANCH)
 NAME=$(wt_meta "$DEST" WTH_NAME)
 : "${NAME:=$(basename "$DEST")}"
@@ -58,57 +58,57 @@ WTH_COMPOSE_PROJECT=$(wt_meta "$DEST" WTH_COMPOSE_PROJECT)
 export WTH_NAME="$NAME" WTH_DEST="$DEST" WTH_MAIN="$MAIN" WTH_BRANCH="$BRANCH" \
   WTH_SLOT WTH_COMPOSE_PROJECT
 
-# 1. Hook du projet — best-effort, il ne bloque pas la suppression.
+# 1. Project hook — best-effort, it does not block the removal.
 if declare -F wth_pre_rm >/dev/null; then
-  info "hook wth_pre_rm"
-  (cd "$DEST" && wth_pre_rm) || info "hook wth_pre_rm en échec — on continue"
+  info "wth_pre_rm hook"
+  (cd "$DEST" && wth_pre_rm) || info "wth_pre_rm hook failed — continuing"
 fi
 
-# 2. Down de la stack (volumes compris) — best-effort, l'env peut être déjà éteint.
+# 2. Stack down (volumes included) — best-effort, the env may already be stopped.
 if has_compose "$DEST"; then
-  # Worktree hors wth : pas de marqueur, Compose dérive le projet du dossier.
+  # Worktree not managed by wth: no marker, Compose derives the project from the directory.
   proj=${WTH_COMPOSE_PROJECT:-$(cd "$DEST" && docker compose config 2>/dev/null | sed -n 's/^name: //p')}
   main_proj=$(cd "$MAIN" && docker compose config 2>/dev/null | sed -n 's/^name: //p')
   if [ -n "$proj" ] && [ "$proj" = "$main_proj" ]; then
-    # Worktree hors wth dont le .env, copié du principal, fixe COMPOSE_PROJECT_NAME :
-    # même projet que le principal, un down -v y détruirait sa base.
-    info "projet Compose « $proj » partagé avec le principal — stack et volumes laissés"
+    # Worktree not managed by wth whose .env, copied from the main checkout, sets
+    # COMPOSE_PROJECT_NAME: same project as main, a down -v would destroy its database.
+    info "Compose project \"$proj\" shared with the main checkout — stack and volumes left alone"
   else
-    # --rmi local : seulement les images construites sans tag explicite, nommées
-    # <projet>-<service> donc propres au worktree. Une image taguée (`image:` + `build:`)
-    # est partagée avec les autres worktrees et reste.
-    info "docker compose down -v --rmi local (projet ${proj:-?})"
-    (cd "$DEST" && docker compose down -v --rmi local --remove-orphans) || info "compose down a échoué (déjà éteint ?)"
+    # --rmi local: only images built without an explicit tag, named
+    # <project>-<service> and thus specific to the worktree. A tagged image (`image:` +
+    # `build:`) is shared with the other worktrees and stays.
+    info "docker compose down -v --rmi local (project ${proj:-?})"
+    (cd "$DEST" && docker compose down -v --rmi local --remove-orphans) || info "compose down failed (already stopped?)"
   fi
 fi
 
-# 3. Fichiers créés en root par des conteneurs : sans ça la suppression host échoue en
-#    "permission denied" et pousse à un sudo qui casse tout. Docker tourne en root,
-#    donc le chown se fait sans sudo côté host. No-op si tout nous appartient déjà.
+# 3. Files created as root by containers: without this, host removal fails with
+#    "permission denied" and pushes toward a sudo that breaks everything. Docker runs as
+#    root, so the chown happens without sudo on the host. No-op if we already own it all.
 if command -v docker >/dev/null 2>&1; then
   for d in "${WTH_RECLAIM_DIRS[@]}"; do
     if [ -d "$DEST/$d" ] && [ -n "$(find "$DEST/$d" ! -user "$(id -un)" -print -quit 2>/dev/null)" ]; then
-      info "reprise de propriété de $d/ (docker chown)"
+      info "reclaiming ownership of $d/ (docker chown)"
       docker run --rm -v "$DEST/$d":/x alpine chown -R "$(id -u):$(id -g)" /x >/dev/null 2>&1 || true
     fi
   done
 fi
 
-# 4. Suppression du worktree. Sans --force, git refuse s'il reste du travail non
-#    committé (les fichiers gitignorés deps/.env/… ne comptent pas). C'est le
-#    garde-fou "j'ai bien pushé ?".
+# 4. Worktree removal. Without --force, git refuses if uncommitted work remains
+#    (gitignored files deps/.env/… don't count). This is the "did I push?"
+#    safeguard.
 info "git worktree remove"
 if $FORCE; then
   git worktree remove --force "$DEST"
 elif ! git worktree remove "$DEST"; then
-  # Deux causes possibles, git a dit laquelle juste au-dessus.
-  die "git worktree remove a échoué pour $DEST — changements non committés (commit/push, ou --force), ou fichiers root hors WTH_RECLAIM_DIRS (à y ajouter)"
+  # Two possible causes, git said which one just above.
+  die "git worktree remove failed for $DEST — uncommitted changes (commit/push, or --force), or root files outside WTH_RECLAIM_DIRS (add them there)"
 fi
 
-# 5. Branche.
+# 5. Branch.
 if $DELETE_BRANCH && [ -n "$BRANCH" ] && [ "$BRANCH" != HEAD ]; then
   info "git branch -D $BRANCH"
-  git branch -D "$BRANCH" || info "branche non supprimée (courante ou déjà absente ?)"
+  git branch -D "$BRANCH" || info "branch not deleted (current or already gone?)"
 fi
 
-ok "worktree \"$NAME\" supprimé"
+ok "worktree \"$NAME\" removed"

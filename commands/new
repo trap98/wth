@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 #
-# new — crée un worktree git isolé, prêt pour un agent, avec sa propre stack Docker.
+# new — create an isolated git worktree, ready for an agent, with its own Docker stack.
 #
-# Ce que fait le script :
-#   1. git worktree add <dest> — nouvelle branche depuis <base>, ou reprise de la
-#      branche existante (locale : + pull --ff-only ; distante : + tracking).
-#   2. Seed des chemins de WTH_SEED par COPIE depuis le principal (cp --reflink=auto :
-#      CoW gratuit sur btrfs/xfs, vraie copie ailleurs). Jamais de hardlink : une dep
-#      native qui recompile dans son arbre corromprait l'inode partagé avec le principal.
-#   3. Recopie le .env du principal (secrets) puis y AJOUTE un bloc : COMPOSE_PROJECT_NAME,
-#      ports dérivés d'un "slot" unique, et les lignes du hook wth_env.
-#   4. Crée les dossiers de WTH_MKDIRS et le marqueur wth-meta (dans le git-dir).
-#   5. Clone les bases WTH_DBS depuis le principal (wth db-clone), sauf --no-db.
-#   6. Hook wth_post_create (seeds propres au projet : stockage objet, fixtures…).
+# What the script does:
+#   1. git worktree add <dest> — new branch from <base>, or reuse of the existing
+#      branch (local: + pull --ff-only; remote: + tracking).
+#   2. Seed the WTH_SEED paths by COPYING from the main checkout (cp --reflink=auto:
+#      free CoW on btrfs/xfs, real copy elsewhere). Never hardlinks: a native dep that
+#      recompiles in its tree would corrupt the inode shared with the main checkout.
+#   3. Copy the main checkout's .env (secrets) then APPEND a block: COMPOSE_PROJECT_NAME,
+#      ports derived from a unique "slot", and the lines from the wth_env hook.
+#   4. Create the WTH_MKDIRS directories and the wth-meta marker (in the git-dir).
+#   5. Clone the WTH_DBS databases from the main checkout (wth db-clone), unless --no-db.
+#   6. wth_post_create hook (project-specific seeds: object storage, fixtures…).
 #
 set -euo pipefail
 
@@ -28,26 +28,26 @@ project_options_usage() {
 
 USAGE=$(
   cat <<EOF
-usage: wth new <nom> [base] [branche] [--no-seed] [--no-db] [options du projet]
+usage: wth new <name> [base] [branch] [--no-seed] [--no-db] [project options]
 
-  <nom>          Nom court du worktree. Le dossier sera <principal>-<nom>,
-                 le projet Compose "$WTH_PROJECT-<nom>".
-  [base]         Ref de base de la nouvelle branche (défaut : $WTH_DEFAULT_BASE).
-                 Ignorée si la branche existe déjà (locale ou distante).
-  [branche]      Nom de la branche (défaut : <nom>). Si elle existe déjà, elle est
-                 RÉUTILISÉE (checkout + pull --ff-only) au lieu d'être recréée ;
-                 si elle n'existe que sur origin, elle est créée en la trackant.
-  --no-seed      Ne copier aucun chemin de WTH_SEED (deps, build… à refaire à froid).
-  --no-db        Ne pas cloner les bases depuis le principal (base vide).
+  <name>         Short worktree name. The directory will be <main>-<name>,
+                 the Compose project "$WTH_PROJECT-<name>".
+  [base]         Base ref of the new branch (default: $WTH_DEFAULT_BASE).
+                 Ignored if the branch already exists (local or remote).
+  [branch]       Branch name (default: <name>). If it already exists, it is
+                 REUSED (checkout + pull --ff-only) instead of being recreated;
+                 if it only exists on origin, it is created tracking it.
+  --no-seed      Don't copy any WTH_SEED path (deps, build… redone cold).
+  --no-db        Don't clone the databases from the main checkout (empty database).
 EOF
   if [ ${#WTH_OPTIONS[@]} -gt 0 ]; then
-    printf '\nOptions du projet (%s) :\n' "$WTH_CONFIG"
+    printf '\nProject options (%s):\n' "$WTH_CONFIG"
     project_options_usage
   fi
 )
 
 handle_help "$@"
-[ $# -ge 1 ] || die_usage "nom manquant"
+[ $# -ge 1 ] || die_usage "missing name"
 
 SEED=true
 CLONE_DB=true
@@ -57,13 +57,13 @@ for arg in "$@"; do
   case "$arg" in
     --no-seed) SEED=false ;;
     --no-db) CLONE_DB=false ;;
-    # Sans ce garde-fou, une option mal orthographiée finirait dans POSITIONAL et serait
-    # prise pour la [base] → "git worktree add" échouerait avec un message obscur.
+    # Without this safeguard, a misspelled option would end up in POSITIONAL and be
+    # taken for the [base] → "git worktree add" would fail with an obscure message.
     --*)
-      project_option "${arg#--}" || die_usage "option inconnue : $arg"
+      project_option "${arg#--}" || die_usage "unknown option: $arg"
       export "$(opt_var "${arg#--}")=true"
       ;;
-    -*) die_usage "option inconnue : $arg" ;;
+    -*) die_usage "unknown option: $arg" ;;
     *) POSITIONAL+=("$arg") ;;
   esac
 done
@@ -73,11 +73,11 @@ NAME=$1
 BASE=${2:-$WTH_DEFAULT_BASE}
 BRANCH=${3:-$NAME}
 
-[[ $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "nom invalide : $NAME (lettres, chiffres, . _ -)"
+[[ $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid name: $NAME (letters, digits, . _ -)"
 
-# WTH_ADOPT (posé par `wth adopt`, qui a validé le dossier) : le worktree existe déjà,
-# créé par un autre outil (Paseo, Beluga…) là où il range les siens. Il garde son
-# dossier et sa branche ; wth ne fait que la suite (slot, seed, .env, base, hook).
+# WTH_ADOPT (set by `wth adopt`, which validated the directory): the worktree already
+# exists, created by another tool (Paseo, Beluga…) where it keeps its own. It keeps its
+# directory and branch; wth only does the rest (slot, seed, .env, database, hook).
 ADOPT=${WTH_ADOPT:-}
 if [ -n "$ADOPT" ]; then
   DEST=$ADOPT
@@ -85,14 +85,14 @@ if [ -n "$ADOPT" ]; then
   [ -n "$BRANCH" ] || BRANCH=HEAD
 else
   DEST=$(wt_path "$NAME")
-  if [ -e "$DEST" ]; then die "$DEST existe déjà"; fi
+  if [ -e "$DEST" ]; then die "$DEST already exists"; fi
 fi
 
 COMPOSE_PROJECT=$(printf '%s-%s' "$WTH_PROJECT" "$NAME" | tr '[:upper:].' '[:lower:]-')
 
-# --- Chronométrage des étapes ---------------------------------------------------
-# Affiché dans le récapitulatif : savoir où part le temps (seed ? clonage de base ?)
-# sans relancer à la main. `lap <étape>` mesure depuis le lap précédent.
+# --- Step timing ----------------------------------------------------------------
+# Shown in the summary: see where the time goes (seed? database clone?) without
+# rerunning by hand. `lap <step>` measures since the previous lap.
 T_START=$(now_ms)
 T_LAP=$T_START
 TIMINGS=()
@@ -103,19 +103,19 @@ lap() {
   T_LAP=$t
 }
 
-# --- Résolution de la branche ---------------------------------------------------
-# Trois cas : branche locale existante (on la reprend + pull), branche seulement sur
-# origin (on la crée en la trackant), sinon nouvelle branche depuis [base].
+# --- Branch resolution ----------------------------------------------------------
+# Three cases: existing local branch (reuse it + pull), branch only on origin (create
+# it tracking), otherwise new branch from [base].
 REMOTE=$(git config --get "branch.$BRANCH.remote" || echo origin)
 
 if [ -n "$ADOPT" ]; then
-  # Branche déjà checkoutée dans le worktree adopté : ni fetch, ni pull.
+  # Branch already checked out in the adopted worktree: no fetch, no pull.
   BRANCH_MODE=adopt
 elif git show-ref --verify --quiet "refs/heads/$BRANCH"; then
   BRANCH_MODE=local
 else
-  # Fetch ciblé pour découvrir une branche poussée depuis ailleurs. Un seul aller-retour
-  # réseau, silencieux et non fatal (nom inconnu, hors ligne, pas de remote…).
+  # Targeted fetch to discover a branch pushed from elsewhere. A single network round
+  # trip, silent and non-fatal (unknown name, offline, no remote…).
   git fetch --quiet "$REMOTE" \
     "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || true
 
@@ -126,23 +126,23 @@ else
   fi
 fi
 
-# Une branche ne peut être checkoutée que dans un seul worktree : autant le dire
-# clairement plutôt que de laisser git cracher son message et laisser un dossier vide.
+# A branch can only be checked out in one worktree: better to say so clearly than to
+# let git spit out its message and leave an empty directory.
 if [ "$BRANCH_MODE" = local ]; then
   HOLDER=$(git worktree list --porcelain |
     awk -v b="refs/heads/$BRANCH" '/^worktree /{w=$2} $0=="branch "b{print w; exit}')
-  [ -n "$HOLDER" ] && die "la branche $BRANCH est déjà checkoutée dans $HOLDER"
+  [ -n "$HOLDER" ] && die "branch $BRANCH is already checked out in $HOLDER"
 fi
 
 if [ "$BRANCH_MODE" != new ] && [ $# -ge 2 ]; then
-  WHERE=$([ "$BRANCH_MODE" = local ] && echo "en local" || echo "sur $REMOTE")
-  info "base « $BASE » ignorée : la branche $BRANCH existe déjà $WHERE"
+  WHERE=$([ "$BRANCH_MODE" = local ] && echo "locally" || echo "on $REMOTE")
+  info "base \"$BASE\" ignored: branch $BRANCH already exists $WHERE"
 fi
 
-# --- Allocation d'un slot unique (plus petit entier positif libre) --------------
-# Section critique jusqu'à l'écriture du marqueur : deux `wth new` simultanés (agents
-# lancés en parallèle) liraient sinon les mêmes marqueurs et prendraient le même slot.
-# Elle vient après la résolution de branche pour ne pas garder le verrou pendant le fetch.
+# --- Allocate a unique slot (smallest free positive integer) --------------------
+# Critical section until the marker is written: two simultaneous `wth new` (agents
+# launched in parallel) would otherwise read the same markers and take the same slot.
+# It comes after branch resolution so the lock is not held during the fetch.
 lock_slots
 
 declare -A used=()
@@ -151,51 +151,51 @@ while IFS= read -r wt; do
   if [ -n "$s" ]; then used[$s]=1; fi
 done < <(worktree_paths)
 
-# Un slot libre côté wth peut avoir un port déjà pris sur l'hôte (autre projet,
-# service système) : on le saute plutôt que de livrer une stack qui ne démarre pas.
+# A slot free on the wth side may have a port already taken on the host (another
+# project, a system service): skip it rather than deliver a stack that won't start.
 N=1
 while :; do
-  [ "$N" -le 99 ] || die "plus de slot libre (max 99)"
+  [ "$N" -le 99 ] || die "no free slot left (max 99)"
   if [ -z "${used[$N]:-}" ]; then
     busy=$(slot_busy_port "$N")
     [ -z "$busy" ] && break
-    info "slot $N sauté : $busy déjà pris sur l'hôte"
+    info "slot $N skipped: $busy already in use on the host"
   fi
   N=$((N + 1))
 done
 
-# Les ports deviennent des variables du shell (APP_PORT=4001…) pour les hooks.
+# The ports become shell variables (APP_PORT=4001…) for the hooks.
 while IFS= read -r var; do
   export "$var=$(slot_port "$var" "$N")"
 done < <(port_vars)
 
-# --- Création du worktree -------------------------------------------------------
+# --- Worktree creation ----------------------------------------------------------
 case "$BRANCH_MODE" in
   adopt)
-    info "worktree existant adopté (branche $BRANCH)"
+    info "existing worktree adopted (branch $BRANCH)"
     BASE="$BRANCH"
-    ORIGIN_DESC="worktree créé hors de wth, adopté tel quel"
+    ORIGIN_DESC="worktree created outside wth, adopted as is"
     ;;
   local)
-    info "git worktree add (reprise de la branche locale $BRANCH)"
+    info "git worktree add (reusing local branch $BRANCH)"
     git worktree add "$DEST" "$BRANCH"
     BASE="$BRANCH"
-    ORIGIN_DESC="branche locale existante, reprise telle quelle"
+    ORIGIN_DESC="local branch, reused as is"
     ;;
   remote)
     info "git worktree add ($BRANCH ← $REMOTE/$BRANCH, tracking)"
     git worktree add "$DEST" -b "$BRANCH" --track "$REMOTE/$BRANCH"
     BASE="$REMOTE/$BRANCH"
-    ORIGIN_DESC="créée depuis $REMOTE/$BRANCH (tracking)"
+    ORIGIN_DESC="created from $REMOTE/$BRANCH (tracking)"
     ;;
   new)
     info "git worktree add ($BRANCH ← $BASE)"
     git worktree add "$DEST" -b "$BRANCH" "$BASE"
-    ORIGIN_DESC="nouvelle branche depuis $BASE"
+    ORIGIN_DESC="new branch from $BASE"
     ;;
 esac
 
-# Marqueur écrit tout de suite : il réserve le slot même si une étape suivante échoue.
+# Marker written right away: it reserves the slot even if a later step fails.
 cat >"$(meta_file "$DEST")" <<EOF
 WTH_SLOT=$N
 WTH_NAME=$NAME
@@ -205,43 +205,43 @@ WTH_COMPOSE_PROJECT=$COMPOSE_PROJECT
 EOF
 unlock_slots
 
-# --- Mise à jour depuis l'upstream ----------------------------------------------
-# Seulement pour une branche locale reprise : les deux autres cas viennent de naître à
-# jour. `--ff-only` pour ne jamais fabriquer de merge dans le dos de l'utilisateur : si
-# la branche a divergé de son upstream, on le signale et on laisse l'état local.
+# --- Update from upstream -------------------------------------------------------
+# Only for a reused local branch: the other two cases are up to date from birth.
+# `--ff-only` so as never to create a merge behind the user's back: if the branch has
+# diverged from its upstream, report it and leave the local state.
 if [ "$BRANCH_MODE" = local ]; then
   if git -C "$DEST" rev-parse --verify --quiet '@{upstream}' >/dev/null; then
-    info "pull --ff-only sur $BRANCH"
+    info "pull --ff-only on $BRANCH"
     if git -C "$DEST" pull --ff-only; then
-      ORIGIN_DESC="branche locale existante, à jour avec son upstream"
+      ORIGIN_DESC="local branch, up to date with its upstream"
     else
-      ORIGIN_DESC="branche locale existante, PULL ÉCHOUÉ (divergence ? à résoudre à la main)"
-      info "pull impossible — le worktree reste sur l'état local de $BRANCH"
+      ORIGIN_DESC="local branch, PULL FAILED (diverged? resolve by hand)"
+      info "pull failed — the worktree stays on the local state of $BRANCH"
     fi
   else
-    ORIGIN_DESC="branche locale existante, sans upstream (pas de pull)"
-    info "$BRANCH n'a pas d'upstream — pas de pull"
+    ORIGIN_DESC="local branch, no upstream (no pull)"
+    info "$BRANCH has no upstream — no pull"
   fi
 fi
-# fetch, attente du verrou, worktree add et pull.
+# fetch, lock wait, worktree add and pull.
 lap git
 
-# --- Seed depuis le principal ---------------------------------------------------
-# Entrée "chemin" ou "chemin|option" : sautée si --<option> a été passée.
+# --- Seed from the main checkout ------------------------------------------------
+# Entry "path" or "path|option": skipped if --<option> was passed.
 for entry in "${WTH_SEED[@]}"; do
   path=${entry%%|*}
   skip_opt=""
   if [ "$entry" != "$path" ]; then skip_opt=${entry#*|}; fi
 
   if ! $SEED; then
-    info "--no-seed : $path/ non copié"
+    info "--no-seed: $path/ not copied"
   elif [ -n "$skip_opt" ] && wth_opt "$skip_opt"; then
-    info "--$skip_opt : $path/ non copié"
+    info "--$skip_opt: $path/ not copied"
   elif [ -e "$MAIN/$path" ]; then
     info "seed $path ($(du -sh "$MAIN/$path" 2>/dev/null | cut -f1))"
     if [ -d "$MAIN/$path" ]; then
-      # Contenu fusionné dans le dossier cible : il peut déjà exister, versionné avec
-      # un .gitkeep — `cp -a src dest` copierait alors dans dest/<nom>/.
+      # Contents merged into the target directory: it may already exist, versioned
+      # with a .gitkeep — `cp -a src dest` would then copy into dest/<name>/.
       mkdir -p "$DEST/$path"
       cp -a --reflink=auto "$MAIN/$path/." "$DEST/$path/"
     else
@@ -249,16 +249,16 @@ for entry in "${WTH_SEED[@]}"; do
       cp -a --reflink=auto "$MAIN/$path" "$DEST/$path"
     fi
   else
-    info "pas de $path dans le principal — rien à copier"
+    info "no $path in the main checkout — nothing to copy"
   fi
 done
 
-# --- .env : secrets recopiés + bloc wth ajouté par-dessus -----------------------
+# --- .env: copied secrets + wth block appended on top ---------------------------
 if [ -f "$MAIN/.env" ]; then
-  info "recopie .env (secrets) + bloc wth"
+  info "copying .env (secrets) + wth block"
   cp "$MAIN/.env" "$DEST/.env"
 else
-  info "pas de .env dans le principal — création d'un .env minimal"
+  info "no .env in the main checkout — creating a minimal .env"
   : >"$DEST/.env"
 fi
 
@@ -266,8 +266,8 @@ export WTH_NAME="$NAME" WTH_DEST="$DEST" WTH_MAIN="$MAIN" WTH_SLOT="$N" \
   WTH_BRANCH="$BRANCH" WTH_COMPOSE_PROJECT="$COMPOSE_PROJECT"
 
 {
-  printf '\n# ===== worktree "%s" (slot %s) — généré par wth new, ne pas versionner =====\n' "$NAME" "$N"
-  printf '# Ces valeurs écrasent les précédentes (dernière définition gagnante).\n'
+  printf '\n# ===== worktree "%s" (slot %s) — generated by wth new, do not commit =====\n' "$NAME" "$N"
+  printf '# These values override the previous ones (last definition wins).\n'
   printf 'COMPOSE_PROJECT_NAME=%s\n' "$COMPOSE_PROJECT"
   while IFS= read -r var; do
     printf '%s=%s\n' "$var" "${!var}"
@@ -275,60 +275,59 @@ export WTH_NAME="$NAME" WTH_DEST="$DEST" WTH_MAIN="$MAIN" WTH_SLOT="$N" \
   if declare -F wth_env >/dev/null; then wth_env; fi
 } >>"$DEST/.env"
 
-# --- Dossiers runtime -----------------------------------------------------------
+# --- Runtime directories --------------------------------------------------------
 for d in "${WTH_MKDIRS[@]}"; do mkdir -p "$DEST/$d"; done
-# Copie des chemins de WTH_SEED, plus .env et dossiers (négligeables).
+# Copy of the WTH_SEED paths, plus .env and directories (negligible).
 lap seed
 
-# --- Seed des bases depuis le principal -----------------------------------------
-# Doit venir APRÈS l'écriture du .env : db-clone interroge Compose depuis le dossier
-# cible, donc COMPOSE_PROJECT_NAME et les ports doivent déjà être posés.
+# --- Seed the databases from the main checkout ----------------------------------
+# Must come AFTER the .env is written: db-clone queries Compose from the target
+# directory, so COMPOSE_PROJECT_NAME and the ports must already be set.
 if [ -z "$WTH_DB_SERVICE" ]; then
-  DB_STATUS="non gérée par wth (WTH_DB_SERVICE vide)"
+  DB_STATUS="not managed by wth (WTH_DB_SERVICE empty)"
 elif ! $CLONE_DB; then
-  DB_STATUS="VIDE (--no-db)"
+  DB_STATUS="EMPTY (--no-db)"
 else
-  info "clonage des bases depuis le principal"
+  info "cloning databases from the main checkout"
   if "$WTH" db-clone "$DEST" --from "$MAIN"; then
-    DB_STATUS="clonée depuis le principal (${WTH_DBS[*]})"
+    DB_STATUS="cloned from main (${WTH_DBS[*]})"
   else
-    DB_STATUS="VIDE (clonage échoué)"
+    DB_STATUS="EMPTY (clone failed)"
   fi
-  lap base
+  lap db
 fi
 
-# --- Hook du projet -------------------------------------------------------------
-# Appelé dans un `if` : un échec du hook est signalé sans défaire le worktree.
+# --- Project hook ---------------------------------------------------------------
+# Called inside an `if`: a hook failure is reported without undoing the worktree.
 if declare -F wth_post_create >/dev/null; then
-  info "hook wth_post_create"
+  info "wth_post_create hook"
   if ! (cd "$DEST" && wth_post_create); then
-    info "hook wth_post_create en échec — worktree créé quand même, à compléter à la main"
+    info "wth_post_create hook failed — worktree created anyway, finish by hand"
   fi
   lap hook
 fi
 
-# Une seule ligne, préfixe stable « durées » : un agent la retrouve d'un grep.
+# A single line, stable "timings" prefix: an agent finds it with a grep.
 STATS="total $(fmt_ms $(($(now_ms) - T_START)))"
 for t in "${TIMINGS[@]}"; do STATS+=" · $t"; done
-# Mesuré après le hook (qui peut builder ou démarrer la stack) et hors du total.
-# Fichiers d'un côté, volumes Docker (bases clonées…) de l'autre.
+# Measured after the hook (which may build or start the stack) and outside the total.
+# Files on one side, Docker volumes (cloned databases…) on the other.
 DISK=$(disk_usage "$DEST")
 VOLUMES=$(volume_usage "$DEST" "$COMPOSE_PROJECT")
 
-# --- Résumé ---------------------------------------------------------------------
+# --- Summary --------------------------------------------------------------------
 {
-  printf '\n\033[32m✓\033[0m worktree prêt : %s\n' "$DEST"
-  printf '   %-16s %s\n' branche "$BRANCH — $ORIGIN_DESC"
-  printf '   %-16s %s\n' "projet Compose" "$COMPOSE_PROJECT"
+  printf '\n\033[32m✓\033[0m worktree ready: %s\n' "$DEST"
+  printf '   %-16s %s\n' branch "$BRANCH — $ORIGIN_DESC"
+  printf '   %-16s %s\n' "Compose project" "$COMPOSE_PROJECT"
   while IFS= read -r var; do
     printf '   %-16s %s\n' "$var" "${!var}"
   done < <(port_vars)
-  printf '   %-16s %s\n' base "$DB_STATUS"
-  # Libellé en dur : printf aligne en octets hors locale UTF-8, et « é » en fait deux.
-  printf '   durées           %s\n' "$STATS"
-  printf '   %-16s %s\n' disque "${DISK:-?} — fichiers du worktree"
-  printf '   %-16s %s\n' volumes "${VOLUMES:-aucun (stack non démarrée)}"
-  printf '\nProchaines étapes :\n   cd %s\n' "$DEST"
+  printf '   %-16s %s\n' database "$DB_STATUS"
+  printf '   %-16s %s\n' timings "$STATS"
+  printf '   %-16s %s\n' disk "${DISK:-?} — worktree files"
+  printf '   %-16s %s\n' volumes "${VOLUMES:-none (stack not started)}"
+  printf '\nNext steps:\n   cd %s\n' "$DEST"
   if declare -F wth_next_steps >/dev/null; then
     wth_next_steps | sed 's/^/   /'
   else
