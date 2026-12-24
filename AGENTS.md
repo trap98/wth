@@ -15,6 +15,7 @@ docs/configuration.md  contrat public : variables, hooks, helpers, checklist
 skill/SKILL.md      skill Claude Code (usage de wth par un agent), lié dans ~/.claude/skills/wth
 install.sh          liens symboliques dans ~/.local/bin et ~/.claude/skills
 LICENSE             GPL-3.0-or-later
+docs/demo/          record.sh rejoue la démo du README, render.py la rend en docs/demo.svg
 ```
 
 ## Conventions

@@ -1,16 +1,26 @@
-# wth — worktrees de dev isolés
+# wth — un worktree git, une stack Docker
 
-Travailler sur plusieurs features en parallèle (à la main ou avec des agents) : chaque
-worktree a **sa branche, sa stack Docker Compose, sa base, ses ports**, et démarre avec
-une copie des données du checkout principal. L'outil repose uniquement sur git worktree,
-Docker Compose et bash.
+Tu lances trois agents en parallèle sur la même app. Ils se battent pour le port 5432,
+finissent sur la même base, et chacun migre le schéma sous les pieds des autres.
 
-```sh
-wth new paiement-cb        # ../monprojet-paiement-cb, branche paiement-cb, stack isolée
-cd ../monprojet-paiement-cb && docker compose up -d
-wth ls                     # worktrees, slots, projets Compose, ports
-wth rm paiement-cb --delete-branch
-```
+**wth donne à chaque worktree git sa propre stack Docker Compose : ses ports, sa base
+clonée depuis le principal, ses volumes.** Une commande pour créer, une pour détruire.
+
+![wth new, wth ls, wth rm](docs/demo.svg)
+
+## Pourquoi pas juste `git worktree` ?
+
+`git worktree add` isole le code, pas ce qui tourne autour : la seconde stack réclame
+les mêmes ports, le `.env` et les dépendances gitignorés manquent, la base est vide ou
+partagée, et un `rm -rf` laisse conteneurs et volumes orphelins. wth fait le reste.
+
+## Limites
+
+- **Bash 4+, git, Docker Compose v2**, et rien d'autre. Pas de Windows natif.
+- **Testé sur Linux** (Arch). macOS n'est pas testé : `cp --reflink` et `stat -c`
+  supposent les coreutils GNU.
+- **L'isolation coûte du disque** : chaque worktree a sa base et ses volumes. Les
+  fichiers copiés sont partagés en CoW sur btrfs et xfs, pas ailleurs.
 
 ## Installation
 
