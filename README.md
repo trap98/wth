@@ -17,7 +17,7 @@ wth rm paiement-cb --delete-branch
 Prérequis : bash 4+, git 2.13+, Docker avec Compose v2 (`docker compose`).
 
 ```sh
-git clone https://github.com/Trap98/WTH.git ~/Projects/wth
+git clone https://github.com/trap98/wth.git ~/Projects/wth
 ~/Projects/wth/install.sh            # liens ~/.local/bin/wth et ~/.claude/skills/wth → dépôt
 ```
 
