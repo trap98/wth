@@ -5,8 +5,7 @@ its own git worktree. The second `docker compose up` dies on port 5432 — or al
 share one database, and each migrates the schema out from under the others.
 
 **wth gives every git worktree its own Docker Compose stack: its own ports, its own
-database cloned from the main checkout, its own volumes.** After a one-time setup per
-project, it takes one command to create a worktree and one to tear it down.
+database cloned from the main checkout, its own volumes.** After a one-time setup, it takes one command to create a worktree and one to tear it down.
 
 ![wth new, wth ls, wth rm](docs/demo.svg)
 
@@ -218,12 +217,12 @@ See [AGENTS.md](AGENTS.md).
 
 ## Origin
 
-wth was first developed as an internal tool at Gassagosso, a cooperative, by Gaston
+wth was first developed as an internal tool at Gassagosso, a cooperative, by Gaston BRADEL
 and Rodrigue Villetard, then released as free software with the cooperative's agreement.
 
 ## License
 
-Copyright © 2026 Gassagosso.
+Copyright © 2026 Gassagosso and wth contributors.
 
 wth is free software: you can redistribute it and/or modify it under the terms of the
 [GNU General Public License](LICENSE) as published by the Free Software Foundation,
