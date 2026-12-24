@@ -44,9 +44,9 @@ usage: wth <command> [arguments]
   adopt [dir]                  bring a worktree created by another tool (Paseo…) under wth
   ls [--all] [--size]          list worktrees (--all: every project) and their ports
   rm <name>                    destroy a worktree (stack + volumes + directory)
-  prune [-n] [-f]              remove worktrees already merged into the base
+  prune [-n] [-f]              remove worktrees already merged (or rebased/squashed) into the base
   db-clone <target>            (re)copy a Postgres database between worktrees
-  claude-hook <action>         hook Claude Code worktrees into wth (setup)
+  claude-hook <action>         route Claude Code's worktrees through wth (setup)
 EOF
   if [ -n "$PROJECT_WTH" ] && [ -d "$PROJECT_WTH/commands" ]; then
     local f

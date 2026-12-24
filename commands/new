@@ -30,14 +30,16 @@ USAGE=$(
   cat <<EOF
 usage: wth new <name> [base] [branch] [--no-seed] [--no-db] [project options]
 
-  <name>         Short worktree name. The directory will be <main>-<name>,
-                 the Compose project "$WTH_PROJECT-<name>".
+  <name>         Short worktree name. The directory will be <repo>-<name>
+                 (<repo> = the main checkout's directory name), the Compose
+                 project "$WTH_PROJECT-<name>".
   [base]         Base ref of the new branch (default: $WTH_DEFAULT_BASE).
                  Ignored if the branch already exists (local or remote).
   [branch]       Branch name (default: <name>). If it already exists, it is
                  REUSED (checkout + pull --ff-only) instead of being recreated;
-                 if it only exists on origin, it is created tracking it.
-  --no-seed      Don't copy any WTH_SEED path (deps, build… redone cold).
+                 if it only exists on origin, a local branch is created to track it.
+  --no-seed      Don't copy any WTH_SEED path (dependencies and build output are
+                 rebuilt from scratch).
   --no-db        Don't clone the databases from the main checkout (empty database).
 EOF
   if [ ${#WTH_OPTIONS[@]} -gt 0 ]; then
@@ -174,13 +176,13 @@ case "$BRANCH_MODE" in
   adopt)
     info "existing worktree adopted (branch $BRANCH)"
     BASE="$BRANCH"
-    ORIGIN_DESC="worktree created outside wth, adopted as is"
+    ORIGIN_DESC="worktree created outside wth, adopted as-is"
     ;;
   local)
     info "git worktree add (reusing local branch $BRANCH)"
     git worktree add "$DEST" "$BRANCH"
     BASE="$BRANCH"
-    ORIGIN_DESC="local branch, reused as is"
+    ORIGIN_DESC="local branch, reused as-is"
     ;;
   remote)
     info "git worktree add ($BRANCH ← $REMOTE/$BRANCH, tracking)"
@@ -234,9 +236,9 @@ for entry in "${WTH_SEED[@]}"; do
   if [ "$entry" != "$path" ]; then skip_opt=${entry#*|}; fi
 
   if ! $SEED; then
-    info "--no-seed: $path/ not copied"
+    info "--no-seed: $path not copied"
   elif [ -n "$skip_opt" ] && wth_opt "$skip_opt"; then
-    info "--$skip_opt: $path/ not copied"
+    info "--$skip_opt: $path not copied"
   elif [ -e "$MAIN/$path" ]; then
     info "seed $path ($(du -sh "$MAIN/$path" 2>/dev/null | cut -f1))"
     if [ -d "$MAIN/$path" ]; then
@@ -290,7 +292,7 @@ elif ! $CLONE_DB; then
 else
   info "cloning databases from the main checkout"
   if "$WTH" db-clone "$DEST" --from "$MAIN"; then
-    DB_STATUS="cloned from main (${WTH_DBS[*]})"
+    DB_STATUS="cloned from the main checkout (${WTH_DBS[*]})"
   else
     DB_STATUS="EMPTY (clone failed)"
   fi
@@ -302,7 +304,7 @@ fi
 if declare -F wth_post_create >/dev/null; then
   info "wth_post_create hook"
   if ! (cd "$DEST" && wth_post_create); then
-    info "wth_post_create hook failed — worktree created anyway, finish by hand"
+    info "wth_post_create hook failed — the worktree was still created; finish the setup manually"
   fi
   lap hook
 fi
@@ -326,7 +328,7 @@ VOLUMES=$(volume_usage "$DEST" "$COMPOSE_PROJECT")
   printf '   %-16s %s\n' database "$DB_STATUS"
   printf '   %-16s %s\n' timings "$STATS"
   printf '   %-16s %s\n' disk "${DISK:-?} — worktree files"
-  printf '   %-16s %s\n' volumes "${VOLUMES:-none (stack not started)}"
+  printf '   %-16s %s\n' volumes "${VOLUMES:-none}"
   printf '\nNext steps:\n   cd %s\n' "$DEST"
   if declare -F wth_next_steps >/dev/null; then
     wth_next_steps | sed 's/^/   /'

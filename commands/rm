@@ -71,14 +71,18 @@ if has_compose "$DEST"; then
   main_proj=$(cd "$MAIN" && docker compose config 2>/dev/null | sed -n 's/^name: //p')
   if [ -n "$proj" ] && [ "$proj" = "$main_proj" ]; then
     # Worktree not managed by wth whose .env, copied from the main checkout, sets
-    # COMPOSE_PROJECT_NAME: same project as main, a down -v would destroy its database.
+    # COMPOSE_PROJECT_NAME: same project as the main checkout, a down -v would destroy its database.
     info "Compose project \"$proj\" shared with the main checkout — stack and volumes left alone"
   else
     # --rmi local: only images built without an explicit tag, named
     # <project>-<service> and thus specific to the worktree. A tagged image (`image:` +
     # `build:`) is shared with the other worktrees and stays.
     info "docker compose down -v --rmi local (project ${proj:-?})"
-    (cd "$DEST" && docker compose down -v --rmi local --remove-orphans) || info "compose down failed (already stopped?)"
+    # Compose's progress lines (stderr) are only shown if it fails.
+    if ! out=$(cd "$DEST" && docker compose down -v --rmi local --remove-orphans 2>&1); then
+      printf '%s\n' "$out" >&2
+      info "compose down failed (already stopped?)"
+    fi
   fi
 fi
 
@@ -102,7 +106,7 @@ if $FORCE; then
   git worktree remove --force "$DEST"
 elif ! git worktree remove "$DEST"; then
   # Two possible causes, git said which one just above.
-  die "git worktree remove failed for $DEST — uncommitted changes (commit/push, or --force), or root files outside WTH_RECLAIM_DIRS (add them there)"
+  die "could not remove $DEST: it has uncommitted changes (commit them, or use --force) or root-owned files outside WTH_RECLAIM_DIRS (add those directories to it)"
 fi
 
 # 5. Branch.

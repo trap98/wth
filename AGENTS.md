@@ -1,7 +1,7 @@
 # wth — notes for developing the tool
 
 A generic bash tool (no dependencies beyond bash 4, git, Docker Compose v2). To
-**configure a project** that uses wth, look elsewhere: see `docs/configuration.md`.
+**configure a project** that uses wth, see `docs/configuration.md` instead.
 
 ## Layout
 

@@ -5,7 +5,7 @@
 #   docs/configuration.md in the wth repo (`wth help` prints the path).
 #
 # Everything is optional: with nothing set, wth creates a worktree with a copied .env
-# and COMPOSE_PROJECT_NAME set, but no shifted ports and no seeds.
+# and COMPOSE_PROJECT_NAME set, but no port offsets and no seeds.
 
 # Prefix of each worktree's Compose project ("<prefix>-<name>").
 # Default: name of the main checkout's directory.
@@ -14,7 +14,7 @@
 # Base ref for a new branch. Default: origin's default branch.
 #WTH_DEFAULT_BASE=main
 
-# Host ports, shifted by the slot number (main = 0, worktrees = 1, 2, …).
+# Host ports, offset by the slot number (main checkout = 0, worktrees = 1, 2, …).
 # Each VAR is written to the worktree's .env: the compose file must read it with
 # a default, e.g. ports: ["${APP_PORT:-4000}:4000"].
 #WTH_PORTS=(APP_PORT=4000 DB_PORT=5432)
@@ -22,11 +22,11 @@
 # Project-specific options for `wth new`: "name|description".
 # --name becomes WTH_OPT_NAME=true for hooks (or `wth_opt name`).
 #WTH_OPTIONS=(
-#  "no-build|Don't copy _build/ — cold compile"
+#  "no-build|Don't copy _build/ (full recompile)"
 #)
 
-# (Gitignored) paths copied from the main checkout: "path" or "path|option",
-# the entry being skipped if --option is passed. --no-seed skips them all.
+# (Gitignored) paths copied from the main checkout: "path" or "path|option"; an entry
+# with |option is skipped when --option is passed. --no-seed skips them all.
 #WTH_SEED=(deps "_build|no-build" assets/node_modules)
 
 # Directories created empty in the worktree (bind mounts expected by the compose file).

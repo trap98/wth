@@ -81,11 +81,22 @@ PGU=$WTH_DB_USER
 # directory itself rather than guessing the container name.
 db_cid() { (cd "$1" && docker compose ps -q "$SVC" 2>/dev/null) || true; }
 
+# Compose prints its progress lines on stderr: keep them to show only on failure, so a
+# successful clone stays quiet. (`--progress quiet` would do it, but older Compose v2
+# releases don't have it.)
+start_db() {
+  local out
+  if ! out=$(cd "$1" && docker compose up -d "$SVC" 2>&1); then
+    printf '%s\n' "$out" >&2
+    die "could not start $SVC in $1"
+  fi
+}
+
 started_source=false
 SRC_CID=$(db_cid "$SRC")
 if [ -z "$SRC_CID" ]; then
   info "source $SVC stopped — starting it temporarily ($(basename "$SRC"))"
-  (cd "$SRC" && docker compose up -d "$SVC" >/dev/null)
+  start_db "$SRC"
   started_source=true
   SRC_CID=$(db_cid "$SRC")
 fi
@@ -94,7 +105,7 @@ fi
 DEST_CID=$(db_cid "$DEST")
 if [ -z "$DEST_CID" ]; then
   info "target $SVC stopped — starting it ($(basename "$DEST"))"
-  (cd "$DEST" && docker compose up -d "$SVC" >/dev/null)
+  start_db "$DEST"
   DEST_CID=$(db_cid "$DEST")
 fi
 [ -n "$DEST_CID" ] || die "could not start $SVC in $DEST"
@@ -102,7 +113,7 @@ fi
 
 cleanup() {
   if $started_source && ! $KEEP_SOURCE_UP; then
-    info "stopping source $SVC again"
+    info "stopping the source's $SVC (it was stopped before the clone)"
     (cd "$SRC" && docker compose stop "$SVC" >/dev/null 2>&1) || true
   fi
 }
@@ -138,7 +149,9 @@ for db in "${DBS[@]}"; do
 
   # DROP … WITH (FORCE) (Postgres 13+) cuts remaining connections (running app/iex):
   # without it, an app container already started in the target would make the drop fail.
-  docker exec "$DEST_CID" psql -U "$PGU" -d postgres -q \
+  # client_min_messages=warning hides the "does not exist, skipping" NOTICE of a fresh
+  # target; errors still show.
+  docker exec -e PGOPTIONS=--client-min-messages=warning "$DEST_CID" psql -U "$PGU" -d postgres -q \
     -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" \
     -c "CREATE DATABASE \"$db\""
 

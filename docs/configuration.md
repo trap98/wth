@@ -1,18 +1,19 @@
 # Configuring a project for wth
 
 This document is the reference for setting up a project with `wth`. It is aimed mainly at
-agents (LLMs) tasked with adapting a project, and doubles as human documentation. Read it
+agents (LLMs) tasked with setting up a project, and doubles as human documentation. Read it
 in full before writing a config: most failures come from the **project's compose file**,
-not the wth config (see "Project adaptation checklist").
+not the wth config (see "Project checklist").
 
 ## Mental model
 
-`wth new <name>` creates `../<main>-<name>`, a git worktree with its own branch and its
+`wth new <name>` creates `../<repo>-<name>` (`<repo>` = the main checkout's directory
+name), a git worktree with its own branch and its
 **own Docker Compose stack**. Three mechanisms provide the isolation:
 
 1. **Separate Compose project.** `COMPOSE_PROJECT_NAME=<WTH_PROJECT>-<name>` is written to
    the worktree's `.env`. Compose then prefixes containers, network and **named volumes**
-   with that name: each worktree gets its own volumes (DB, storage…), with no config.
+   with that name: each worktree gets its own volumes (DB, storage…), with no extra configuration.
 2. **Offset ports.** Each worktree gets a *slot* N (1, 2, …, the main checkout being 0).
    Each port in `WTH_PORTS` becomes `base + N` and is written to `.env`. The compose file
    must **read these variables**, otherwise two stacks fight over the same port.
@@ -36,7 +37,7 @@ system service): two wth-managed projects don't step on each other.
 - The config is read from the current worktree, otherwise from the main checkout.
 - A worktree's marker (slot, name, branch, Compose project) is stored in
   `.git/worktrees/<id>/wth-meta`, not in the working tree. There is nothing to gitignore
-  for wth. On the other hand, `.env` **must** be gitignored, since wth copies the main
+  for wth. However, `.env` **must** be gitignored, since wth copies the main
   checkout's secrets into it.
 
 ## Variable reference (`.wth/config`)
@@ -73,7 +74,7 @@ These are bash functions defined in the config.
 | Hook | Called by | When | cwd | Output | Failure |
 | --- | --- | --- | --- | --- | --- |
 | `wth_env` | `new` | when writing `.env` | the caller's | its stdout lines are appended to `.env` | aborts `new` |
-| `wth_post_create` | `new` | after seeds, `.env`, directories and DB cloning | the worktree | shown as is | reported, the worktree stays created |
+| `wth_post_create` | `new` | after seeds, `.env`, directories and DB cloning | the worktree | shown as-is | reported, the worktree stays created |
 | `wth_pre_rm` | `rm` (and `prune`, which goes through `rm`) | before `compose down -v --rmi local` | the worktree | shown | reported, removal continues |
 | `wth_next_steps` | `new` | in the final summary | the caller's | one step per line | — |
 
@@ -163,11 +164,11 @@ Available in hooks and project commands.
 | `wth_opt name` | true if `--name` was passed to `wth new` |
 | `$MAIN`, `$HERE` | main checkout / root of the current worktree |
 
-## Project adaptation checklist
+## Project checklist
 
 Go through it in order. Each "compose" item is a change to the project, not to wth.
 
-1. **`.env` gitignored.** wth writes secrets to it. `git check-ignore .env` must answer.
+1. **`.env` gitignored.** wth writes secrets to it. `git check-ignore .env` must print `.env`.
 2. **Parameterized host ports.** Every `ports:` entry published on the host must read a
    variable whose default is the main checkout's port: `"${APP_PORT:-4000}:4000"`, and
    `"127.0.0.1:${DB_PORT:-5432}:5432"`. Declare the same variable in `WTH_PORTS`
@@ -178,7 +179,7 @@ Go through it in order. Each "compose" item is a change to the project, not to w
 4. **No hard-coded top-level `name:`** in the compose file, otherwise
    `COMPOSE_PROJECT_NAME` is ignored. Same for `external: true` on a volume or network
    that should belong to the worktree.
-5. **`network_mode: host`.** The `ports:` section becomes useless and the app listens
+5. **If you use `network_mode: host`**, `ports:` is ignored and the app listens
    directly on the host. You then need to:
    - make it read its port from the environment (`PORT: ${APP_PORT:-4000}` in the
      compose file, and the app reading `PORT`);
@@ -198,10 +199,10 @@ Go through it in order. Each "compose" item is a change to the project, not to w
    - A *relative bind mount* (`./data:/data`) points into the worktree, which starts out
      empty. Copy it with `WTH_SEED` if it is gitignored, or create it with `WTH_MKDIRS`.
      If it must be shared between worktrees, point it at the main checkout with
-     `wth_env` (`echo "DATA_DIR=$WTH_MAIN/data"`), knowing that several instances will
-     then write to the same files.
+     `wth_env` (`echo "DATA_DIR=$WTH_MAIN/data"`), bearing in mind that every worktree
+     will then write to the same files.
    - Compiled dependencies in a *named volume* (`deps:/app/deps`) are isolated but
-     empty: either accept a cold compile, or write a volume seed.
+     empty: either accept building from scratch, or write a volume seed.
 8. **Never hardlink** a compiled dependency. A native dep that recompiles in its tree
    would corrupt the inode shared with the main checkout. `WTH_SEED` always copies (CoW
    if the filesystem supports it).
@@ -211,7 +212,7 @@ Go through it in order. Each "compose" item is a change to the project, not to w
 10. **Test**:
     ```sh
     wth new trial --no-seed      # then check the summary (ports, database)
-    cd ../<main>-trial && docker compose config | grep -E '^name:|published'
+    cd ../<repo>-trial && docker compose config | grep -E '^name:|published'
     docker compose up -d && docker compose ps
     cd - && wth rm trial --delete-branch
     ```
@@ -237,7 +238,7 @@ WTH_PROJECT=myapp
 WTH_DEFAULT_BASE=preprod
 WTH_PORTS=(APP_PORT=4000 DB_PORT=5432 S3_PORT=3900)
 WTH_OPTIONS=(
-  "no-build|Don't copy _build/ — cold compile"
+  "no-build|Don't copy _build/ (full recompile)"
   "no-s3|Don't clone object storage"
 )
 WTH_SEED=(deps "_build|no-build" assets/node_modules)
@@ -284,8 +285,8 @@ wth_env() {
 - It doesn't run migrations. A cloned database carries the main checkout's schema: run
   the branch's migrations afterwards.
 - It doesn't rebase a reused branch: `pull --ff-only` only; a divergence is reported and
-  left as is.
-- It doesn't share any service between worktrees: isolation is total, at the cost of
+  left as-is.
+- It doesn't share any service between worktrees: isolation is complete, at the cost of
   disk space.
 - It doesn't isolate a tagged image. A service with both `image:` and `build:` builds the
   same tag in every worktree: a branch that changes the `Dockerfile` replaces it for the
@@ -299,6 +300,6 @@ wth_env() {
 | `port is already allocated` on `docker compose up` | hard-coded port in the compose file or override (checklist, item 2), or a service started outside wth on a slot's port |
 | The worktree uses the main checkout's containers/volumes | hard-coded `name:` in the compose file, or `.env` not read (`docker compose config \| grep ^name:`) |
 | `db-clone`: "source and target use the same container" | `COMPOSE_PROJECT_NAME` missing from the target's `.env` (worktree created outside wth) |
-| `wth ls` shows "(unmanaged: main's ports)" | worktree created with `git worktree add`: no slot, it uses the main checkout's ports |
+| `wth ls` shows "(unmanaged: main checkout ports)" | worktree created with `git worktree add`: no slot, it uses the main checkout's ports |
 | `wth rm`: permission denied | root-written directory missing from `WTH_RECLAIM_DIRS`. Don't use sudo: `docker run --rm -v <dir>:/x alpine chown -R $(id -u):$(id -g) /x` |
 | `wth rm` refuses to remove | uncommitted work in the worktree, or a generated file not gitignored: commit, gitignore, or `--force` |

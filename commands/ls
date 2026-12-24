@@ -25,10 +25,11 @@ the host ports derived from the slot (WTH_PORTS). The main checkout shows as slo
   --all   All projects managed by wth on this machine, from any directory. A project
           appears once a wth command has been run in it; a project whose main
           checkout or .wth/config has disappeared is removed from the list.
-  --size  Adds the disk size of each worktree (on btrfs: total and exclusive part,
-          since the reflink seed is shared) and that of its Docker volumes,
-          measured in running containers ("2?": volumes of a stopped stack).
-          Optional because slow: one du per worktree, one docker exec per container.
+  --size  Also show each worktree's disk usage (on btrfs: total and exclusive,
+          since reflinked copies share blocks) and the size of its Docker volumes,
+          measured inside running containers ("2?" = 2 volumes of a stopped stack).
+          Off by default because it is slow: one du per worktree, one docker exec
+          per container.
 EOF
 )
 
@@ -115,12 +116,12 @@ while IFS= read -r wt; do
   if [ -n "$slot" ]; then
     proj=$(wt_meta "$wt" WTH_COMPOSE_PROJECT)
   elif [ "$wt" = "$MAIN" ]; then
-    slot=0 proj="(main)"
+    slot=0 proj="(main checkout)"
   else
     # Worktree created by hand: no marker, so no slot or ports assigned — it runs
     # on the default ports and collides with the main checkout. Say so rather than
     # passing it off as the main checkout.
-    slot=0 proj="(unmanaged: main's ports)"
+    slot=0 proj="(unmanaged: main checkout ports)"
   fi
   disk="" vols=""
   if $SIZE; then

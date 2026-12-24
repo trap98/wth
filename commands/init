@@ -11,8 +11,8 @@ USAGE=$(
   cat <<'EOF'
 usage: wth init
 
-Creates <current worktree root>/.wth/config from the commented template, to adapt
-then commit. Refuses to overwrite an existing config.
+Creates <current worktree root>/.wth/config from the commented template, for you to
+edit and commit. Refuses to overwrite an existing config.
 EOF
 )
 

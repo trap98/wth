@@ -8,7 +8,7 @@ set -euo pipefail
 
 USAGE="usage: ./install.sh [--prefix <dir>] [--no-skill] [--uninstall]
 
-  --prefix <dir>       bin directory for the link (default: ~/.local/bin).
+  --prefix <dir>       Bin directory for the link (default: ~/.local/bin).
   --no-skill           Don't install the Claude Code skill (~/.claude/skills/wth).
   --uninstall          Remove the links (CLI and skill)."
 
@@ -81,5 +81,5 @@ fi
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) echo "warning: $BIN_DIR is not in PATH — add it in your shell config" ;;
+  *) echo "warning: $BIN_DIR is not in PATH — add it to your shell config" ;;
 esac

@@ -18,19 +18,19 @@ usage: wth prune [-n|--dry-run] [-f|--force] [--base <ref>]
 
 Removes, like `wth rm <wt> --delete-branch`, every worktree of the repository:
   - whose branch is integrated into the base: merged, rebased or squashed;
-  - with no uncommitted change and no untracked file;
+  - with no uncommitted changes and no untracked files;
   - whose Compose stack is not running;
   - that is neither the main checkout, nor the current worktree, nor locked (git
     worktree lock), nor on a new branch with no commits (freshly created worktree).
 Worktrees created outside wth (git worktree add, Claude Code) are included too.
 Entries whose directory is already gone are cleaned up (git worktree prune).
 
-  -n, --dry-run   Shows what would be removed, and why the rest is kept.
-  -f, --force     No confirmation, like `docker … prune -f`. Lifts no criterion:
-                  a worktree with local work is never removed.
-  --base <ref>    Integration branch (default: WTH_DEFAULT_BASE, read from origin if
-                  it exists there). No fetch: run `git fetch` first for an up-to-date
-                  base, otherwise already merged branches are simply kept.
+  -n, --dry-run   Show what would be removed, and why the rest is kept.
+  -f, --force     Skip the confirmation prompt (like `docker … prune -f`). Doesn't
+                  relax any criterion: a worktree with local work is never removed.
+  --base <ref>    Branch to compare against (default: WTH_DEFAULT_BASE, as
+                  origin/<base> when that exists). Doesn't fetch: run `git fetch`
+                  first, or recently merged branches will just be kept.
 EOF
 )
 
@@ -49,7 +49,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -*) die_usage "unknown option: $1" ;;
-    *) die_usage "prune takes no positional argument" ;;
+    *) die_usage "prune takes no positional arguments" ;;
   esac
   shift
 done
@@ -155,7 +155,7 @@ if ! $FORCE; then
   # Without a terminal (agent, script), no answer is possible: refuse rather than
   # assume a yes.
   [ -t 0 ] || die "no terminal to confirm — rerun with -f (or -n to preview)"
-  read -r -p "Remove ${#CANDIDATES[@]} worktree(s), their stack and local branch? [y/N] " answer
+  read -r -p "Remove ${#CANDIDATES[@]} worktree(s), their stacks and local branches? [y/N] " answer
   case "$answer" in
     y | Y | yes) ;;
     *)

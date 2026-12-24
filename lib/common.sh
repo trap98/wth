@@ -112,14 +112,14 @@ resolve_wt() {
         return
       fi
       # Adopted worktree (`wth adopt`): placed by the tool that created it, outside
-      # ../<main>-<name>. Find it by the wth name in its marker.
+      # ../<repo>-<name>. Find it by the wth name in its marker.
       while IFS= read -r wt; do
         if [ "$(wt_meta "$wt" WTH_NAME)" = "$1" ]; then
           printf '%s' "$wt"
           return
         fi
       done < <(worktree_paths)
-      die "worktree not found: $1 (neither $guess nor the wth name of a worktree)"
+      die "worktree not found: $1 (no directory $guess, and no worktree with that wth name)"
       ;;
   esac
 }
@@ -202,7 +202,7 @@ volume_usage() {
     printf '%s' "$out"
   fi
   if [ "$rest" -gt 0 ]; then
-    printf '%s%d not measured: container stopped' "${out:+ · }" "$rest"
+    printf '%s%d not measured (no running container)' "${out:+ · }" "$rest"
   fi
 }
 
@@ -271,7 +271,7 @@ unset _p _o
 
 # --- Ports --------------------------------------------------------------------------
 # Single source of the port table: `new` uses it to write the .env, `ls` to display.
-# A slot's port = base port + slot number (main = 0).
+# A slot's port = base port + slot number (main checkout = 0).
 
 port_vars() {
   local p
@@ -329,12 +329,12 @@ lock_slots() {
     # Holder is dead (kill -9, terminal closed): stale lock, take it over. A pid
     # still empty means the holder has just created it: wait.
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-      info "slot lock abandoned by process $pid — taken over"
+      info "taking over stale slot lock left by dead process $pid"
       rm -rf "$dir"
       continue
     fi
     if [ "$tries" -eq 0 ]; then info "another wth new is allocating a slot — waiting…"; fi
-    [ "$tries" -lt 600 ] || die "slot lock still held after 2 min — if it is orphaned: rm -r '$dir'"
+    [ "$tries" -lt 600 ] || die "slot lock still held after 2 min — if it is stale, remove it: rm -r '$dir'"
     sleep 0.2
     tries=$((tries + 1))
   done

@@ -1,11 +1,12 @@
 # wth — one git worktree, one Docker stack
 
-You run three agents in parallel on the same app. They fight over port 5432, end up
-sharing one database, and each one migrates the schema out from under the others.
+You run three coding agents (Claude Code, Codex…) in parallel on the same app, each in
+its own git worktree. The second `docker compose up` dies on port 5432 — or all three
+share one database, and each migrates the schema out from under the others.
 
 **wth gives every git worktree its own Docker Compose stack: its own ports, its own
-database cloned from the main checkout, its own volumes.** One command to create, one to
-tear down.
+database cloned from the main checkout, its own volumes.** After a one-time setup per
+project, it takes one command to create a worktree and one to tear it down.
 
 ![wth new, wth ls, wth rm](docs/demo.svg)
 
@@ -14,24 +15,67 @@ tear down.
 `git worktree add` isolates the code, not what runs around it: the second stack wants
 the same ports, the gitignored `.env` and dependencies are missing, the database is
 either empty or shared, and an `rm -rf` leaves containers and volumes orphaned. wth
-handles the rest.
+handles all of that: offset ports, a copied `.env` and dependencies, a cloned database,
+and a clean teardown.
 
-## Limitations
-
-- **Bash 4+, git, Docker Compose v2**, nothing else. No native Windows.
-- **Tested on Linux** (Arch). macOS is untested: `cp --reflink` and `stat -c` assume GNU
-  coreutils.
-- **Isolation costs disk space**: each worktree has its own database and volumes. Copied
-  files are shared via CoW on btrfs and xfs, not elsewhere.
-
-## Installation
+## Quick start
 
 Requirements: bash 4+, git 2.13+, Docker with Compose v2 (`docker compose`).
 
 ```sh
-git clone https://github.com/trap98/wth.git ~/Projects/wth
-~/Projects/wth/install.sh            # links ~/.local/bin/wth and ~/.claude/skills/wth → repo
+git clone https://github.com/trap98/wth.git ~/.local/share/wth
+~/.local/share/wth/install.sh      # links ~/.local/bin/wth and the Claude Code skill
+cd myproject && wth init           # creates .wth/config, a commented template
 ```
+
+Declare your host ports and your dev database in `.wth/config`:
+
+```bash
+WTH_PORTS=(APP_PORT=3000 DB_PORT=5432)   # main checkout's ports; worktree N gets +N
+WTH_SEED=(node_modules)                  # gitignored paths copied from the main checkout
+WTH_DB_SERVICE=db                        # Postgres service in your compose file
+WTH_DBS=(app_development)                # databases cloned into each worktree
+```
+
+Make your compose file read those ports, defaulting to the main checkout's values, and
+remove any `container_name:`:
+
+```yaml
+services:
+  app:
+    ports: ["${APP_PORT:-3000}:3000"]
+  db:
+    ports: ["127.0.0.1:${DB_PORT:-5432}:5432"]
+```
+
+Then:
+
+```sh
+wth new checkout-flow              # ../myproject-checkout-flow on ports 3001 and 5433
+cd ../myproject-checkout-flow && docker compose up -d
+```
+
+The full reference is in **[docs/configuration.md](docs/configuration.md)**: every
+variable, the hooks, project commands, a checklist for preparing your compose file
+(`network_mode: host`, bind mounts, root-owned files…) and examples. That's the document
+to hand to an agent tasked with setting up a project.
+
+## Limitations
+
+- **The stack isn't started and migrations aren't run.** wth only starts the database
+  service to clone it. A cloned database carries the main checkout's schema: run the
+  branch's migrations yourself.
+- **A tagged image is shared.** A service with both `image:` and `build:` builds the
+  same tag in every worktree, so a branch that changes the `Dockerfile` replaces it for
+  the others. Without `image:`, the image is per-worktree.
+- **Tested on Linux** (Arch) only. On macOS the system bash (3.2) is too old and BSD
+  `cp` has no `--reflink`: it would need Homebrew's bash and coreutils, and is untested.
+  No native Windows.
+- **Isolation costs disk space**: each worktree has its own database and volumes. On
+  btrfs and xfs, copied files share blocks (copy-on-write); elsewhere they are full
+  copies.
+
+## Installation details
 
 - `install.sh --prefix <dir>` installs the link elsewhere. `install.sh --uninstall`
   removes the links.
@@ -41,24 +85,13 @@ git clone https://github.com/trap98/wth.git ~/Projects/wth
 - These are **symlinks**: a `git pull` in the repo updates both the tool and the skill.
 - `~/.local/bin` must be on your `PATH` (the script warns you otherwise).
 
-## Setting up a project
-
-```sh
-cd myproject
-wth init                   # creates .wth/config (commented template) — adapt it and commit it
-```
-
-The full reference is in **[docs/configuration.md](docs/configuration.md)**: variables,
-hooks, project commands, a checklist for adapting your compose file, and examples. That's
-the document to hand to an agent tasked with setting up a project.
-
 ## Commands
 
 | Command | Effect |
 | --- | --- |
-| `wth new <name> [base] [branch] [--no-seed] [--no-db] [project options]` | creates a ready-to-use worktree at `../<main>-<name>` |
-| `wth adopt [dir] [new options]` | brings a worktree created by another tool (Paseo, Beluga…) under wth: everything `wth new` does except `git worktree add` (see below) |
-| `wth ls [--all] [--size]` | lists worktrees with slot, Compose project and ports; `--all`: every wth-managed project on the machine, from anywhere; `--size`: disk usage (exclusive share on btrfs) and Docker volumes of each worktree |
+| `wth new <name> [base] [branch] [--no-seed] [--no-db] [project options]` | creates a ready-to-use worktree at `../<repo>-<name>` (`<repo>` = the main checkout's directory name) |
+| `wth adopt [dir] [new options]` | puts a worktree created by another tool (Paseo, Beluga…) under wth's management: everything `wth new` does except `git worktree add` (see below) |
+| `wth ls [--all] [--size]` | lists worktrees with slot, Compose project and ports; `--all`: every wth-managed project on the machine, from anywhere; `--size`: disk usage (on btrfs, also the space used only by that worktree) and Docker volumes of each worktree |
 | `wth rm <name> [--delete-branch] [--force]` | `compose down -v --rmi local` (the worktree's containers, volumes and images), then removes the worktree (and the branch) |
 | `wth prune [-n] [-f] [--base <ref>]` | like `docker … prune`: removes (via `wth rm --delete-branch`) worktrees whose branch has landed in the base — merged, rebased or squashed — with no local work and no running stack; `-n` shows what would go and why the rest is kept |
 | `wth db-clone <target> [--from <src>] [--db <name>]…` | (re)copies Postgres databases between worktrees (logical dump, while running) |
@@ -70,27 +103,28 @@ the document to hand to an agent tasked with setting up a project.
 details the options.
 
 For `wth ls --all`, every wth command run inside a configured project records its main
-checkout in `${XDG_STATE_HOME:-~/.local/state}/wth/projects`. Nothing to declare: a
-project shows up after its first wth command, and `ls --all` drops those whose checkout
+checkout in `${XDG_STATE_HOME:-~/.local/state}/wth/projects`. There's nothing to
+register: a project shows up after its first wth command, and `ls --all` drops those whose checkout
 or `.wth/config` has disappeared.
 
 ## What `wth new` does
 
 1. **Branch.** If `<branch>` (default: `<name>`) exists locally, it is reused and
-   updated with `pull --ff-only`. If it only exists on `origin`, it is created tracking
-   it (after a targeted fetch). Otherwise it is created from `[base]` (default:
+   updated with `pull --ff-only`. If it only exists on `origin`, a local branch is
+   created to track it (after fetching just that branch). Otherwise it is created from `[base]` (default:
    `WTH_DEFAULT_BASE`). A branch already checked out in another worktree is refused with
    a clear message.
-2. **Slot.** The smallest free integer whose ports are all free on the host. Ports are
-   `base + slot`, the main checkout being slot 0. Allocation is locked: `wth new` runs in
-   parallel (agents) get distinct slots.
-3. **Seeds.** The paths in `WTH_SEED` are copied from the main checkout, CoW on
-   btrfs/xfs, never hardlinked.
-4. **`.env`.** A copy of the main checkout's (secrets), plus `COMPOSE_PROJECT_NAME`, the
-   ports and the output of the `wth_env` hook.
+2. **Slot.** The lowest slot number not used by another worktree and whose ports are
+   all free on the host. Ports are `base + slot`; the main checkout is slot 0. Allocation
+   is locked, so parallel `wth new` runs (agents) get distinct slots.
+3. **Seeding.** The paths in `WTH_SEED` (gitignored files such as dependencies) are
+   copied from the main checkout, copy-on-write on btrfs/xfs, never hardlinked.
+4. **`.env`.** A copy of the main checkout's `.env` (with its secrets), followed by
+   `COMPOSE_PROJECT_NAME`, the ports and the output of the `wth_env` hook.
 5. **Databases.** The `WTH_DBS` databases are cloned from the main checkout (`--no-db`
    to skip).
-6. **`wth_post_create` hook.** Runs the project-specific seeds.
+6. **`wth_post_create` hook.** Runs any project-specific seeding (object storage,
+   fixtures…).
 
 The worktree's marker (slot, name, branch…) lives in `.git/worktrees/<id>/wth-meta`:
 nothing to gitignore in the project, and it disappears with the worktree.
@@ -99,7 +133,7 @@ nothing to gitignore in the project, and it disappears with the worktree.
 
 Claude Code creates its own worktrees (`claude --worktree`, subagents with
 `isolation: "worktree"`, workflows, background sessions) with a plain
-`git worktree add`: ports and database shared with the main checkout. Its
+`git worktree add`, so they share ports and the database with the main checkout. Its
 `WorktreeCreate`/`WorktreeRemove` hooks let you route them through wth:
 
 ```sh
@@ -116,8 +150,8 @@ wth claude-hook setup      # writes both hooks to .claude/settings.local.json
   `(--no-db)` for agents that don't need the database.
 - When a session exits, Claude Code calls `wth rm` without `--force` and without
   deleting the branch: a worktree with uncommitted work is kept.
-- **Subagent and workflow worktrees are never removed by Claude Code** (a Claude Code
-  limitation: no hook). `wth ls` shows them; `wth rm` them afterwards.
+- **Subagent and workflow worktrees are never removed by Claude Code** (Claude Code
+  fires no hook for them). `wth ls` lists them; remove them with `wth rm` when done.
 - The stack isn't started and the agent doesn't see the `wth new` summary: the ports are
   in the worktree's `.env` and in `wth ls`. The full output, including the `timings`
   (time per step), `disk` and `volumes` lines, is kept in `<git-dir>/wth-new.log`; the
@@ -129,8 +163,8 @@ These tools create their worktrees themselves (`git worktree add` in their own
 directory), then run a project setup script, and sometimes a teardown script before
 removal. `wth adopt` is built for the setup step: it keeps the tool's directory and
 branch and does the rest of `wth new` (slot, ports, seeds, `.env`, database, hook). The
-wth name is the directory name, suffixed `-2`, `-3`… if already taken. Run again on a
-worktree already managed by wth, it does nothing.
+wth name is the directory name, with `-2`, `-3`… appended if it is already taken.
+Running it on a worktree that wth already manages does nothing.
 
 Paseo (`paseo.json` at the root of the main checkout; Paseo copies it into every new
 worktree, even if it isn't committed):
@@ -146,13 +180,14 @@ worktree, even if it isn't committed):
 
 - A **personal** setting, like the Claude Code hooks: add `/paseo.json` to
   `.git/info/exclude`. Otherwise `paseo.json` is an untracked file in the worktree, and
-  `wth rm` refuses to remove it.
+  `wth rm` refuses to remove the worktree.
 - The teardown calls `wth rm` without `--force`: with uncommitted work, `wth rm`
   refuses. Paseo archives the workspace anyway (with a warning in its log), but the
-  directory, stack and database remain: `wth ls` shows them, `wth rm <dir>` afterwards.
-- Beluga (`beluga.json`, `"scripts": {"setup": "wth adopt"}`) has no teardown: remove
-  with `wth rm <dir>` before doing it in Beluga, or containers and volumes are left
-  behind.
+  directory, stack and database remain: `wth ls` shows them; remove them later with
+  `wth rm <dir>`.
+- Beluga (`beluga.json`, `"scripts": {"setup": "wth adopt"}`) has no teardown: run
+  `wth rm <dir>` before deleting the worktree in Beluga, or containers and volumes are
+  left behind.
 
 ## Safeguards
 
@@ -161,8 +196,6 @@ worktree, even if it isn't committed):
 - **Never run `wth rm` with sudo.** Files written as root by containers are chowned
   back via Docker (`WTH_RECLAIM_DIRS`). A `sudo git worktree remove` leaves an orphaned
   directory.
-- A cloned database carries the main checkout's schema: run the branch's migrations
-  afterwards.
 - `db-clone` overwrites the target database (`DROP DATABASE … WITH (FORCE)`). You can
   rerun it at any time to resync.
 

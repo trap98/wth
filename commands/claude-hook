@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# claude-hook — plug Claude Code worktrees (--worktree, isolated subagents) into wth.
+# claude-hook — route Claude Code's worktrees through wth.
 #
-# Claude Code creates its worktrees with a plain `git worktree add`: ports and database
-# shared with the main checkout. Its WorktreeCreate/WorktreeRemove hooks replace that
+# Claude Code creates its worktrees (--worktree, isolated subagents) with a plain
+# `git worktree add`, so they share ports and the database with the main checkout. Its WorktreeCreate/WorktreeRemove hooks replace that
 # behavior; this command is the adapter.
 #
 # Hook contract (https://code.claude.com/docs/en/hooks.md):
@@ -22,15 +22,16 @@ usage: wth claude-hook <create|remove|setup>
 
   create   WorktreeCreate hook: reads Claude Code's JSON on stdin, runs
            `wth new <name>` (plus WTH_CLAUDE_NEW_ARGS) and prints the path on stdout.
-           Output of wth new (timings included) kept in <git-dir>/wth-new.log.
-           An existing wth worktree with that name is reused as is.
+           The full wth new output (including timings) is saved to
+           <git-dir>/wth-new.log. An existing wth worktree with that name is
+           reused as-is.
   remove   WorktreeRemove hook: runs `wth rm <worktree_path>`, without --force (refuses
            if uncommitted work remains) and keeping the branch.
   setup    Registers both hooks in .claude/settings.local.json of the current checkout
-           (personal file, not versioned). Merged with jq if the file exists.
+           (personal file, not committed). Merged with jq if the file exists.
 
 Claude Code subagents and workflows never trigger WorktreeRemove: their worktrees
-stay, remove them with `wth rm`.
+stay until you remove them with `wth rm`.
 EOF
 )
 
@@ -110,20 +111,20 @@ EOF
   if [ ! -s "$file" ]; then
     printf '{\n  "hooks": %s\n}\n' "$hooks" >"$file"
   elif command -v jq >/dev/null 2>&1; then
-    # Replace our two events, keep the rest of the file as is.
+    # Replace our two events, keep the rest of the file as-is.
     local tmp
     tmp=$(mktemp)
     jq --argjson h "$hooks" '.hooks = ((.hooks // {}) + $h)' "$file" >"$tmp"
     mv "$tmp" "$file"
   else
-    printf '%s already exists and jq is missing: add by hand under "hooks":\n%s\n' \
+    printf '%s exists and jq is not installed; add this under "hooks" manually:\n%s\n' \
       "$file" "$hooks" >&2
     exit 1
   fi
   ok "WorktreeCreate/WorktreeRemove hooks registered in $file"
 
   if ! git -C "$HERE" check-ignore -q "$file"; then
-    info "warning: $file is not gitignored (absolute path specific to your machine)"
+    info "warning: $file is not gitignored (it contains a machine-specific absolute path)"
   fi
 }
 

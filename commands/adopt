@@ -19,10 +19,10 @@ usage: wth adopt [dir] [--no-seed] [--no-db] [project options]
 
   [dir]          Existing worktree of this repository (default: current directory).
                  Its wth name (Compose project "$WTH_PROJECT-<name>") is the
-                 directory name, suffixed -2, -3… if already taken.
+                 directory name, with -2, -3… appended if already taken.
 
 Options: same as \`wth new\` (\`wth new --help\`).
-No effect on a worktree already managed by wth: it is left as is.
+Does nothing if wth already manages the worktree.
 EOF
 )
 
@@ -32,7 +32,7 @@ DIR=
 OPTS=()
 for arg in "$@"; do
   case "$arg" in
-    # All `new` options are valueless flags: pass them through as is, and let it
+    # All `new` options are valueless flags: pass them through as-is, and let it
     # reject unknown ones.
     -*) OPTS+=("$arg") ;;
     *)
