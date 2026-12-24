@@ -29,8 +29,8 @@ docs/demo/          record.sh replays the README demo, render.py renders it to d
 - Messages and comments in English; comments explain the **why**.
 - Under `set -e`, avoid `[ test ] && action` as the last command of a loop or a
   function: prefer `if`.
-- The port table exists only once (`slot_port`/`port_vars` in `common.sh`): `new` and
-  `ls` must always display the same thing.
+- The port table is defined in one place only (`slot_port`/`port_vars` in
+  `common.sh`): `new` and `ls` must always display the same thing.
 
 ## Public contract
 
@@ -38,7 +38,7 @@ docs/demo/          record.sh replays the README demo, render.py renders it to d
 and listed helpers. A change that breaks an existing config must be flagged in the
 commit message, with the docs updated in the same commit.
 
-## Checking
+## Testing
 
 ```sh
 docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:stable \

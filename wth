@@ -40,7 +40,7 @@ wth — isolated dev worktrees: one branch, one Docker stack, its own ports.
 usage: wth <command> [arguments]
 
   init                         create .wth/config in the current project (commented template)
-  new <name> [base] [branch]   create a ready-to-use worktree (seeds, .env, ports, DB)
+  new <name> [base] [branch]   create a ready-to-use worktree (seeding, .env, ports, DB)
   adopt [dir]                  bring a worktree created by another tool (Paseo…) under wth
   ls [--all] [--size]          list worktrees (--all: every project) and their ports
   rm <name>                    destroy a worktree (stack + volumes + directory)

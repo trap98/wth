@@ -16,7 +16,7 @@ USAGE=$(
   cat <<'EOF'
 usage: wth prune [-n|--dry-run] [-f|--force] [--base <ref>]
 
-Removes, like `wth rm <wt> --delete-branch`, every worktree of the repository:
+Removes every worktree of the repository (as `wth rm <wt> --delete-branch` would):
   - whose branch is integrated into the base: merged, rebased or squashed;
   - with no uncommitted changes and no untracked files;
   - whose Compose stack is not running;

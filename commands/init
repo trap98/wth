@@ -33,7 +33,7 @@ fi
 cat <<EOF
 
 Next:
-  1. Adapt $TARGET (reference: $(cd "$WTH_LIB/.." && pwd)/docs/configuration.md)
+  1. Edit $TARGET (reference: $(cd "$WTH_LIB/.." && pwd)/docs/configuration.md)
   2. Make compose read the ports with a default: "\${APP_PORT:-4000}:4000"
   3. Test: wth new trial --no-seed && wth ls && wth rm trial --delete-branch
 EOF

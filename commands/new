@@ -12,7 +12,7 @@
 #      ports derived from a unique "slot", and the lines from the wth_env hook.
 #   4. Create the WTH_MKDIRS directories and the wth-meta marker (in the git-dir).
 #   5. Clone the WTH_DBS databases from the main checkout (wth db-clone), unless --no-db.
-#   6. wth_post_create hook (project-specific seeds: object storage, fixtures…).
+#   6. wth_post_create hook (project-specific seeding: object storage, fixtures…).
 #
 set -euo pipefail
 
@@ -78,8 +78,8 @@ BRANCH=${3:-$NAME}
 [[ $NAME =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "invalid name: $NAME (letters, digits, . _ -)"
 
 # WTH_ADOPT (set by `wth adopt`, which validated the directory): the worktree already
-# exists, created by another tool (Paseo, Beluga…) where it keeps its own. It keeps its
-# directory and branch; wth only does the rest (slot, seed, .env, database, hook).
+# exists, created by another tool (Paseo, Beluga…) in its own directory. It keeps that
+# directory and its branch; wth only does the rest (slot, seeding, .env, database, hook).
 ADOPT=${WTH_ADOPT:-}
 if [ -n "$ADOPT" ]; then
   DEST=$ADOPT
@@ -218,7 +218,7 @@ if [ "$BRANCH_MODE" = local ]; then
       ORIGIN_DESC="local branch, up to date with its upstream"
     else
       ORIGIN_DESC="local branch, PULL FAILED (diverged? resolve by hand)"
-      info "pull failed — the worktree stays on the local state of $BRANCH"
+      info "pull failed — the worktree keeps the local $BRANCH as-is"
     fi
   else
     ORIGIN_DESC="local branch, no upstream (no pull)"

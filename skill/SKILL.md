@@ -22,8 +22,8 @@ does not apply, except for setting up the project (see the last section).
   (`--no-db`, `--no-seed`, …).
 - **Never run `git worktree add` by hand** in a repo managed by wth.
 - `EnterWorktree`, `claude --worktree` and subagents with `isolation: "worktree"` only go
-  through wth if `wth claude-hook` (which routes Claude Code's worktrees through wth) is
-  installed: `.claude/settings.local.json` contains `wth claude-hook`. Without it, use
+  through wth if its Claude Code hooks are installed (check that
+  `.claude/settings.local.json` mentions `wth claude-hook`). Without it, use
   `wth new` and work in the created directory, or suggest `wth claude-hook setup` to
   the user.
 - A worktree created by another tool (Paseo, Beluga…) shows in `wth ls` as
@@ -47,7 +47,7 @@ does not apply, except for setting up the project (see the last section).
   checkout.
 - **Stack**: it is not started. Run `docker compose up -d` **from the worktree
   directory** (its `.env` sets `COMPOSE_PROJECT_NAME`). Never pass `-p`/`--project-name`,
-  and never from the main checkout to act on a worktree.
+  and never run it from the main checkout to act on a worktree.
 - **Database**: cloned from the main checkout, so it has the main checkout's schema. Run
   the branch's migrations. `wth db-clone .` recopies it from the main checkout
   (overwrites the worktree's database: ask first if it holds useful data).
@@ -65,8 +65,9 @@ does not apply, except for setting up the project (see the last section).
   collecting their work, list them with `wth ls` and offer `wth rm`.
 - Cleanup: `wth prune -n` lists removable worktrees (branch landed in the base, no local
   work, stack stopped) and why the others are kept. Show it to the user; run
-  `wth prune -f` only with their agreement (without a terminal, `wth prune` refuses for
-  lack of confirmation). Run `git fetch` first: the base is read from origin.
+  `wth prune -f` only with their agreement (with no terminal attached, `wth prune`
+  refuses because it cannot ask for confirmation). Run `git fetch` first: the base is
+  read from origin.
 
 ## Setting up a project with wth
 

@@ -3,8 +3,9 @@
 # claude-hook — route Claude Code's worktrees through wth.
 #
 # Claude Code creates its worktrees (--worktree, isolated subagents) with a plain
-# `git worktree add`, so they share ports and the database with the main checkout. Its WorktreeCreate/WorktreeRemove hooks replace that
-# behavior; this command is the adapter.
+# `git worktree add`, so they share ports and the database with the main checkout.
+# Its WorktreeCreate/WorktreeRemove hooks replace that behavior; this command is the
+# adapter.
 #
 # Hook contract (https://code.claude.com/docs/en/hooks.md):
 #   WorktreeCreate  JSON on stdin with "name"; stdout = worktree path, and nothing
@@ -51,7 +52,7 @@ json_field() {
 }
 
 hook_create() {
-  [ -n "$WTH_CONFIG" ] || die "no .wth/config in this repository: this hook has nothing to do here (remove WorktreeCreate from the Claude settings)"
+  [ -n "$WTH_CONFIG" ] || die "no .wth/config in this repository: this hook has nothing to do here (remove the WorktreeCreate hook from the Claude Code settings)"
 
   local raw name branch dest
   raw=$(json_field name)

@@ -5,7 +5,7 @@
 # Those tools run their own `git worktree add`, in their own directory, then run a
 # project setup script: that is where `wth adopt` is called. The worktree keeps its
 # directory and branch; it gets what `wth new` provides after the git step: slot and
-# ports, seeds, .env, cloned database, wth_post_create hook. The tool's teardown script
+# ports, seeding, .env, cloned database, wth_post_create hook. The tool's teardown script
 # calls `wth rm <dir>`, just like for a worktree made by `wth new`.
 #
 set -euo pipefail

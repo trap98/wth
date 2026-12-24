@@ -53,8 +53,8 @@ if $UNINSTALL; then
   exit 0
 fi
 
-# Requirements: bash 4+ (associative arrays), git 2.13+ (--absolute-git-dir),
-# Docker Compose v2 (`docker compose`).
+# Requirements: bash 4+ (associative arrays), git 2.22+ (`branch --show-current`;
+# 2.38+ for `merge-tree --write-tree` in prune), Docker Compose v2 (`docker compose`).
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4+ required" >&2; exit 1; }
 command -v git >/dev/null || { echo "git required" >&2; exit 1; }
 docker compose version >/dev/null 2>&1 || echo "warning: \`docker compose\` (v2) not found — required at runtime"
