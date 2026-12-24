@@ -1,0 +1,69 @@
+# shellcheck shell=bash disable=SC2034
+#
+# Configuration wth du projet — sourcée par bash à chaque commande wth.
+# Référence complète (variables, hooks, commandes de projet, checklist) :
+#   docs/configuration.md du dépôt wth (`wth help` affiche le chemin).
+#
+# Tout est optionnel : sans rien, wth crée un worktree avec un .env recopié et
+# COMPOSE_PROJECT_NAME posé, mais aucun port décalé ni aucun seed.
+
+# Préfixe du projet Compose de chaque worktree ("<préfixe>-<nom>").
+# Défaut : nom du dossier du checkout principal.
+#WTH_PROJECT=monprojet
+
+# Ref de base d'une nouvelle branche. Défaut : branche par défaut d'origin.
+#WTH_DEFAULT_BASE=main
+
+# Ports host, décalés du numéro de slot (principal = 0, worktrees = 1, 2, …).
+# Chaque VAR est écrite dans le .env du worktree : le compose doit la lire avec
+# un défaut, ex. ports: ["${APP_PORT:-4000}:4000"].
+#WTH_PORTS=(APP_PORT=4000 DB_PORT=5432)
+
+# Options propres au projet pour `wth new` : "nom|description".
+# --nom devient WTH_OPT_NOM=true pour les hooks (ou `wth_opt nom`).
+#WTH_OPTIONS=(
+#  "no-build|Ne pas copier _build/ — compile à froid"
+#)
+
+# Chemins (gitignorés) copiés depuis le principal : "chemin" ou "chemin|option",
+# l'entrée étant sautée si --option est passée. --no-seed les saute tous.
+#WTH_SEED=(deps "_build|no-build" assets/node_modules)
+
+# Dossiers créés vides dans le worktree (bind mounts attendus par le compose).
+#WTH_MKDIRS=(uploads)
+
+# Dossiers que des conteneurs root peuvent remplir : re-chownés avant `wth rm`.
+#WTH_RECLAIM_DIRS=(uploads)
+
+# Base Postgres clonée depuis le principal par `wth new` (et `wth db-clone`).
+#WTH_DB_SERVICE=db
+#WTH_DB_USER=postgres
+#WTH_DBS=(app_dev)
+
+# Options de `wth new` pour les worktrees créés par Claude Code (hook
+# `wth claude-hook create`) : un sous-agent n'a pas toujours besoin de la base.
+#WTH_CLAUDE_NEW_ARGS=(--no-db)
+
+# --- Hooks (fonctions optionnelles) --------------------------------------------
+# Environnement disponible : WTH_NAME, WTH_DEST, WTH_MAIN, WTH_SLOT, WTH_BRANCH,
+# WTH_COMPOSE_PROJECT, les variables de WTH_PORTS, WTH_OPT_*, et "$WTH" pour
+# appeler une autre commande wth.
+
+# Lignes ajoutées au .env du worktree, après les ports.
+#wth_env() {
+#  echo "DATABASE_URL=ecto://postgres:postgres@localhost:$DB_PORT/app_dev"
+#}
+
+# Après création (cwd = worktree) : seeds propres au projet. Un échec est signalé
+# mais ne défait pas le worktree.
+#wth_post_create() {
+#  wth_opt no-assets || "$WTH" assets-clone "$WTH_DEST" --from "$WTH_MAIN"
+#}
+
+# Avant `wth rm` (cwd = worktree), best-effort.
+#wth_pre_rm() { :; }
+
+# Lignes « prochaines étapes » affichées à la fin de `wth new`.
+#wth_next_steps() {
+#  echo "docker compose up -d"
+#}

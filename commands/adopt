@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# adopt — passe sous wth un worktree créé par un autre outil (Paseo, Beluga…).
+#
+# Ces outils font leur propre `git worktree add`, dans leur dossier à eux, puis lancent
+# un script de setup du projet : c'est là qu'on appelle `wth adopt`. Le worktree garde
+# son dossier et sa branche ; il reçoit ce que `wth new` donne après le git : slot et
+# ports, seeds, .env, base clonée, hook wth_post_create. Le script de teardown de
+# l'outil appelle `wth rm <dossier>`, comme pour un worktree de `wth new`.
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<EOF
+usage: wth adopt [dossier] [--no-seed] [--no-db] [options du projet]
+
+  [dossier]      Worktree existant de ce dépôt (défaut : le dossier courant).
+                 Son nom wth (projet Compose "$WTH_PROJECT-<nom>") est celui du
+                 dossier, suffixé -2, -3… s'il est déjà pris.
+
+Options : celles de \`wth new\` (\`wth new --help\`).
+Sans effet sur un worktree déjà sous wth : il est laissé tel quel.
+EOF
+)
+
+handle_help "$@"
+
+DIR=
+OPTS=()
+for arg in "$@"; do
+  case "$arg" in
+    # Toutes les options de `new` sont des drapeaux sans valeur : on les lui passe
+    # telles quelles, c'est lui qui refuse les inconnues.
+    -*) OPTS+=("$arg") ;;
+    *)
+      # Un second positionnel serait une [base] ou une [branche] de `new`, sans
+      # objet ici : le refuser plutôt que de l'ignorer.
+      [ -z "$DIR" ] || die_usage "un seul dossier attendu (reçu : $DIR, $arg)"
+      DIR=$arg
+      ;;
+  esac
+done
+: "${DIR:=.}"
+
+[ -d "$DIR" ] || die "dossier introuvable : $DIR"
+DEST=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || die "$DIR n'est pas dans un dépôt git"
+[ "$DEST" != "$MAIN" ] || die "refus : $DEST est le checkout principal"
+worktree_paths | grep -qxF "$DEST" || die "$DEST n'est pas un worktree de $MAIN"
+
+if [ -n "$(wt_meta "$DEST" WTH_SLOT)" ]; then
+  ok "$DEST est déjà sous wth (slot $(wt_meta "$DEST" WTH_SLOT)) — rien à faire"
+  exit 0
+fi
+
+# Nom = celui du dossier, réduit à ce que `wth new` accepte. Deux outils peuvent
+# nommer pareil (« bank » chez Paseo et chez wth) : le nom fixe le projet Compose,
+# donc il doit rester unique parmi les worktrees du dépôt.
+BASE_NAME=$(basename "$DEST" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^[^A-Za-z0-9]*//; s/-*$//')
+[ -n "$BASE_NAME" ] || BASE_NAME=adopted
+declare -A taken=()
+while IFS= read -r wt; do
+  n=$(wt_meta "$wt" WTH_NAME)
+  if [ -n "$n" ]; then taken[$n]=1; fi
+done < <(worktree_paths)
+NAME=$BASE_NAME
+i=2
+while [ -n "${taken[$NAME]:-}" ] || [ -e "$(wt_path "$NAME")" ]; do
+  NAME="$BASE_NAME-$i"
+  i=$((i + 1))
+done
+
+WTH_ADOPT=$DEST exec "$WTH" new "$NAME" "${OPTS[@]}"

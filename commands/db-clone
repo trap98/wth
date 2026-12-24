@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+#
+# db-clone — recopie des bases Postgres d'un worktree (par défaut le principal) vers
+# un autre, pour ne pas repartir d'une base vide.
+#
+# Pourquoi un dump logique et pas une copie du volume :
+#   copier PGDATA à chaud donne un état torn (pas un backup cohérent) ; il faudrait
+#   arrêter le postgres source. Pour des bases de dev de quelques dizaines de Mo,
+#   pg_dump | psql prend quelques secondes et reste sûr, source allumée comprise.
+#
+# Attention au décalage de migrations : la base clonée porte le schéma (et la table de
+# migrations) de la source. Si la branche du worktree est basée sur une ref plus
+# ancienne, des migrations absentes du code peuvent déjà être appliquées côté base.
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<EOF
+usage: wth db-clone <cible> [--from <source>] [--db <nom>]... [--keep-source-up]
+
+  <cible>            Nom du worktree destination (comme passé à \`wth new\`), un chemin,
+                     ou "." pour le dossier courant.
+  --from <source>    Worktree source : nom, chemin, ou "." (défaut : checkout principal).
+  --db <nom>         Base à cloner, répétable (défaut : WTH_DBS = ${WTH_DBS[*]:-aucune}).
+  --keep-source-up   Si le script a dû démarrer le service base de la source,
+                     le laisser tourner (défaut : il est réarrêté).
+
+Service Compose : WTH_DB_SERVICE = ${WTH_DB_SERVICE:-(non configuré)},
+utilisateur : WTH_DB_USER = $WTH_DB_USER.
+EOF
+)
+
+handle_help "$@"
+[ $# -ge 1 ] || die_usage "cible manquante"
+[ -n "$WTH_DB_SERVICE" ] || die "WTH_DB_SERVICE n'est pas défini dans la config du projet (${WTH_CONFIG:-aucune config})"
+
+TARGET_ARG=""
+SOURCE_ARG=""
+KEEP_SOURCE_UP=false
+DBS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --from)
+      shift
+      [ $# -gt 0 ] || die_usage "--from attend une valeur"
+      SOURCE_ARG=$1
+      ;;
+    --db)
+      shift
+      [ $# -gt 0 ] || die_usage "--db attend une valeur"
+      DBS+=("$1")
+      ;;
+    --keep-source-up) KEEP_SOURCE_UP=true ;;
+    -*) die_usage "option inconnue : $1" ;;
+    *)
+      [ -z "$TARGET_ARG" ] || die_usage "cible déjà donnée ($TARGET_ARG)"
+      TARGET_ARG=$1
+      ;;
+  esac
+  shift
+done
+
+[ -n "$TARGET_ARG" ] || die_usage "cible manquante"
+[ ${#DBS[@]} -gt 0 ] || DBS=("${WTH_DBS[@]}")
+[ ${#DBS[@]} -gt 0 ] || die "aucune base à cloner (WTH_DBS vide et pas de --db)"
+
+DEST=$(resolve_wt "$TARGET_ARG")
+SRC=${SOURCE_ARG:+$(resolve_wt "$SOURCE_ARG")}
+SRC=${SRC:-$MAIN}
+
+[ "$SRC" != "$DEST" ] || die "source et cible sont le même worktree ($SRC)"
+
+SVC=$WTH_DB_SERVICE
+PGU=$WTH_DB_USER
+
+# --- Conteneurs des deux stacks -------------------------------------------------
+# Le nom de projet Compose vient du .env de chaque dossier : on interroge donc
+# Compose depuis le dossier concerné plutôt que de deviner le nom du conteneur.
+db_cid() { (cd "$1" && docker compose ps -q "$SVC" 2>/dev/null) || true; }
+
+started_source=false
+SRC_CID=$(db_cid "$SRC")
+if [ -z "$SRC_CID" ]; then
+  info "$SVC source éteint — démarrage temporaire ($(basename "$SRC"))"
+  (cd "$SRC" && docker compose up -d "$SVC" >/dev/null)
+  started_source=true
+  SRC_CID=$(db_cid "$SRC")
+fi
+[ -n "$SRC_CID" ] || die "impossible de démarrer $SVC dans $SRC"
+
+DEST_CID=$(db_cid "$DEST")
+if [ -z "$DEST_CID" ]; then
+  info "$SVC cible éteint — démarrage ($(basename "$DEST"))"
+  (cd "$DEST" && docker compose up -d "$SVC" >/dev/null)
+  DEST_CID=$(db_cid "$DEST")
+fi
+[ -n "$DEST_CID" ] || die "impossible de démarrer $SVC dans $DEST"
+[ "$SRC_CID" != "$DEST_CID" ] || die "source et cible pointent sur le même conteneur — COMPOSE_PROJECT_NAME manquant dans $DEST/.env ?"
+
+cleanup() {
+  if $started_source && ! $KEEP_SOURCE_UP; then
+    info "réarrêt de $SVC source"
+    (cd "$SRC" && docker compose stop "$SVC" >/dev/null 2>&1) || true
+  fi
+}
+trap cleanup EXIT
+
+# --- Attente de readiness -------------------------------------------------------
+wait_ready() {
+  local cid=$1 label=$2 i=0
+  # En TCP, pas sur le socket : au premier démarrage, l'image postgres lance un
+  # serveur temporaire (initdb + scripts d'init) qui n'écoute que sur le socket,
+  # puis le redémarre. Prêt sur le socket ≠ prêt pour de bon.
+  until docker exec "$cid" pg_isready -h 127.0.0.1 -U "$PGU" -q 2>/dev/null; do
+    i=$((i + 1))
+    [ "$i" -lt 60 ] || die "postgres ($label) toujours pas prêt après 60 s"
+    sleep 1
+  done
+}
+wait_ready "$SRC_CID" source
+wait_ready "$DEST_CID" cible
+
+# --- Clonage base par base ------------------------------------------------------
+for db in "${DBS[@]}"; do
+  exists=$(docker exec "$SRC_CID" psql -U "$PGU" -d postgres -tAc \
+    "SELECT 1 FROM pg_database WHERE datname = '$db'")
+  if [ "$exists" != "1" ]; then
+    info "$db absente de la source — ignorée"
+    continue
+  fi
+
+  size=$(docker exec "$SRC_CID" psql -U "$PGU" -d postgres -tAc \
+    "SELECT pg_size_pretty(pg_database_size('$db'))")
+  info "clonage $db ($size) : $(basename "$SRC") → $(basename "$DEST")"
+
+  # DROP … WITH (FORCE) (Postgres 13+) coupe les connexions restantes (app/iex en
+  # cours) : sans ça un conteneur app déjà démarré dans la cible ferait échouer le drop.
+  docker exec "$DEST_CID" psql -U "$PGU" -d postgres -q \
+    -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" \
+    -c "CREATE DATABASE \"$db\""
+
+  # --no-owner/--no-privileges : garde le dump portable si les rôles diffèrent.
+  docker exec "$SRC_CID" pg_dump -U "$PGU" --no-owner --no-privileges "$db" |
+    docker exec -i "$DEST_CID" psql -U "$PGU" -q -v ON_ERROR_STOP=1 -d "$db" >/dev/null
+
+  tables=$(docker exec "$DEST_CID" psql -U "$PGU" -tAd "$db" -c \
+    "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'")
+  ok "$db clonée ($(echo "$tables" | tr -d '[:space:]') tables)"
+done

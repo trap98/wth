@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+#
+# rm — détruit proprement un worktree créé par `wth new` (stack + volumes + dossier).
+#
+# Ordre des opérations :
+#   1. hook wth_pre_rm (best-effort)
+#   2. docker compose down -v --rmi local  (conteneurs, volumes, images construites)
+#   3. reprise de propriété des WTH_RECLAIM_DIRS écrits en root par des conteneurs
+#   4. git worktree remove (refus s'il reste du travail non committé, sauf --force)
+#   5. (optionnel) git branch -D
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<'EOF'
+usage: wth rm <nom> [--delete-branch] [--force]
+
+  <nom>              Nom passé à `wth new` (ou chemin du worktree).
+  --delete-branch    Supprime aussi la branche git (défaut : conservée).
+  --force            Supprime même si le worktree a des changements non committés
+                     (défaut : refus si git détecte du travail non committé).
+
+Ne jamais lancer avec sudo : la reprise de propriété des fichiers root passe par un
+conteneur Docker, justement pour l'éviter.
+EOF
+)
+
+handle_help "$@"
+[ $# -ge 1 ] || die_usage "nom manquant"
+
+DELETE_BRANCH=false
+FORCE=false
+POSITIONAL=()
+for arg in "$@"; do
+  case "$arg" in
+    --delete-branch) DELETE_BRANCH=true ;;
+    --force) FORCE=true ;;
+    -*) die_usage "option inconnue : $arg" ;;
+    *) POSITIONAL+=("$arg") ;;
+  esac
+done
+set -- "${POSITIONAL[@]}"
+
+DEST=$(resolve_wt "$1")
+[ "$DEST" != "$MAIN" ] || die "refus de supprimer le checkout principal ($MAIN)"
+
+# Lu avant la suppression : le marqueur vit dans le git-dir du worktree.
+BRANCH=$(wt_meta "$DEST" WTH_BRANCH)
+NAME=$(wt_meta "$DEST" WTH_NAME)
+: "${NAME:=$(basename "$DEST")}"
+[ -n "$BRANCH" ] || BRANCH=$(git -C "$DEST" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+
+WTH_SLOT=$(wt_meta "$DEST" WTH_SLOT)
+WTH_COMPOSE_PROJECT=$(wt_meta "$DEST" WTH_COMPOSE_PROJECT)
+export WTH_NAME="$NAME" WTH_DEST="$DEST" WTH_MAIN="$MAIN" WTH_BRANCH="$BRANCH" \
+  WTH_SLOT WTH_COMPOSE_PROJECT
+
+# 1. Hook du projet — best-effort, il ne bloque pas la suppression.
+if declare -F wth_pre_rm >/dev/null; then
+  info "hook wth_pre_rm"
+  (cd "$DEST" && wth_pre_rm) || info "hook wth_pre_rm en échec — on continue"
+fi
+
+# 2. Down de la stack (volumes compris) — best-effort, l'env peut être déjà éteint.
+if has_compose "$DEST"; then
+  # Worktree hors wth : pas de marqueur, Compose dérive le projet du dossier.
+  proj=${WTH_COMPOSE_PROJECT:-$(cd "$DEST" && docker compose config 2>/dev/null | sed -n 's/^name: //p')}
+  main_proj=$(cd "$MAIN" && docker compose config 2>/dev/null | sed -n 's/^name: //p')
+  if [ -n "$proj" ] && [ "$proj" = "$main_proj" ]; then
+    # Worktree hors wth dont le .env, copié du principal, fixe COMPOSE_PROJECT_NAME :
+    # même projet que le principal, un down -v y détruirait sa base.
+    info "projet Compose « $proj » partagé avec le principal — stack et volumes laissés"
+  else
+    # --rmi local : seulement les images construites sans tag explicite, nommées
+    # <projet>-<service> donc propres au worktree. Une image taguée (`image:` + `build:`)
+    # est partagée avec les autres worktrees et reste.
+    info "docker compose down -v --rmi local (projet ${proj:-?})"
+    (cd "$DEST" && docker compose down -v --rmi local --remove-orphans) || info "compose down a échoué (déjà éteint ?)"
+  fi
+fi
+
+# 3. Fichiers créés en root par des conteneurs : sans ça la suppression host échoue en
+#    "permission denied" et pousse à un sudo qui casse tout. Docker tourne en root,
+#    donc le chown se fait sans sudo côté host. No-op si tout nous appartient déjà.
+if command -v docker >/dev/null 2>&1; then
+  for d in "${WTH_RECLAIM_DIRS[@]}"; do
+    if [ -d "$DEST/$d" ] && [ -n "$(find "$DEST/$d" ! -user "$(id -un)" -print -quit 2>/dev/null)" ]; then
+      info "reprise de propriété de $d/ (docker chown)"
+      docker run --rm -v "$DEST/$d":/x alpine chown -R "$(id -u):$(id -g)" /x >/dev/null 2>&1 || true
+    fi
+  done
+fi
+
+# 4. Suppression du worktree. Sans --force, git refuse s'il reste du travail non
+#    committé (les fichiers gitignorés deps/.env/… ne comptent pas). C'est le
+#    garde-fou "j'ai bien pushé ?".
+info "git worktree remove"
+if $FORCE; then
+  git worktree remove --force "$DEST"
+elif ! git worktree remove "$DEST"; then
+  # Deux causes possibles, git a dit laquelle juste au-dessus.
+  die "git worktree remove a échoué pour $DEST — changements non committés (commit/push, ou --force), ou fichiers root hors WTH_RECLAIM_DIRS (à y ajouter)"
+fi
+
+# 5. Branche.
+if $DELETE_BRANCH && [ -n "$BRANCH" ] && [ "$BRANCH" != HEAD ]; then
+  info "git branch -D $BRANCH"
+  git branch -D "$BRANCH" || info "branche non supprimée (courante ou déjà absente ?)"
+fi
+
+ok "worktree \"$NAME\" supprimé"

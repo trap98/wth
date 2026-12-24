@@ -1,0 +1,184 @@
+#!/usr/bin/env bash
+#
+# prune — supprime les worktrees déjà intégrés à la base et sans travail local.
+#
+# Pendant de `docker … prune` : liste ce qui peut partir, demande confirmation, puis
+# délègue chaque suppression à `wth rm --delete-branch` (stack, volumes, reprise des
+# fichiers root, branche). Les critères sont volontairement prudents : dans le doute,
+# un worktree est gardé et la raison est affichée.
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<'EOF'
+usage: wth prune [-n|--dry-run] [-f|--force] [--base <ref>]
+
+Supprime, comme `wth rm <wt> --delete-branch`, chaque worktree du dépôt :
+  - dont la branche est intégrée à la base : fusionnée, rebasée ou squashée ;
+  - sans changement non committé ni fichier non suivi ;
+  - dont la stack Compose ne tourne pas ;
+  - qui n'est ni le principal, ni le worktree courant, ni verrouillé (git worktree lock),
+    ni sur une branche neuve sans aucun commit (worktree tout juste créé).
+Les worktrees créés hors wth (git worktree add, Claude Code) sont concernés aussi.
+Les entrées dont le dossier a déjà disparu sont nettoyées (git worktree prune).
+
+  -n, --dry-run   Affiche ce qui serait supprimé, et pourquoi le reste est gardé.
+  -f, --force     Sans confirmation, comme `docker … prune -f`. Ne lève aucun critère :
+                  un worktree avec du travail local n'est jamais supprimé.
+  --base <ref>    Branche d'intégration (défaut : WTH_DEFAULT_BASE, lue sur origin si
+                  elle y existe). Pas de fetch : faire `git fetch` avant pour une base
+                  à jour, sinon des branches déjà fusionnées sont simplement gardées.
+EOF
+)
+
+handle_help "$@"
+
+DRY_RUN=false
+FORCE=false
+BASE=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n | --dry-run) DRY_RUN=true ;;
+    -f | --force) FORCE=true ;;
+    --base)
+      [ $# -ge 2 ] || die_usage "--base attend une ref"
+      BASE=$2
+      shift
+      ;;
+    -*) die_usage "option inconnue : $1" ;;
+    *) die_usage "prune ne prend pas d'argument positionnel" ;;
+  esac
+  shift
+done
+
+# Base : la version d'origin est celle où les MR/PR sont fusionnées ; la branche locale
+# du même nom est souvent en retard.
+: "${BASE:=$WTH_DEFAULT_BASE}"
+if [[ $BASE != origin/* ]] && git rev-parse -q --verify "refs/remotes/origin/$BASE" >/dev/null; then
+  BASE=origin/$BASE
+fi
+git rev-parse -q --verify "$BASE^{commit}" >/dev/null || die "base introuvable : $BASE"
+BASE_TREE=$(git rev-parse "$BASE^{tree}")
+
+# Raison pour laquelle <commit> est intégré à la base, ou échec. Trois tests, du plus
+# sûr au plus large : ancêtre (merge, fast-forward) ; tous ses commits ont un équivalent
+# dans la base (rebase, cherry-pick) ; le fusionner ne changerait rien à la base
+# (squash de plusieurs commits, que git cherry ne reconnaît pas).
+integrated() {
+  if git merge-base --is-ancestor "$1" "$BASE"; then
+    echo "fusionnée"
+    return 0
+  fi
+  if ! git cherry "$BASE" "$1" | grep -q '^+'; then
+    echo "rebasée"
+    return 0
+  fi
+  local tree
+  if tree=$(git merge-tree --write-tree "$BASE" "$1" 2>/dev/null) && [ "$tree" = "$BASE_TREE" ]; then
+    echo "squashée"
+    return 0
+  fi
+  return 1
+}
+
+# Une branche dont le reflog n'a que sa création n'a jamais reçu de commit : c'est un
+# worktree qu'on vient d'ouvrir, pas un travail terminé — même si elle pointe sur la base.
+fresh_branch() {
+  [ "$(git reflog show --format=%gs "refs/heads/$1" 2>/dev/null | wc -l)" -le 1 ]
+}
+
+stack_running() {
+  has_compose "$1" && [ -n "$(cd "$1" && docker compose ps -q 2>/dev/null)" ]
+}
+
+# Entrées orphelines (dossier supprimé à la main) : ce que fait déjà git, sans risque.
+if $DRY_RUN; then
+  git worktree prune --dry-run --verbose
+else
+  git worktree prune --verbose
+fi
+
+CANDIDATES=()
+printf '%-32s %-34s %-14s %s\n' WORKTREE BRANCHE "DERNIER COMMIT" VERDICT
+printf '%-32s %-34s %-14s %s\n' -------- ------- -------------- -------
+
+# Blocs de `git worktree list --porcelain`, séparés par une ligne vide : « worktree »,
+# puis « branch » ou « detached », puis éventuellement « locked ».
+wt="" branch="" locked=false
+while IFS= read -r line; do
+  case "$line" in
+    "worktree "*) wt=${line#worktree } ;;
+    "branch "*) branch=${line#branch refs/heads/} ;;
+    locked*) locked=true ;;
+    "")
+      if [ -z "$wt" ]; then continue; fi
+      # Le principal est le premier bloc ; ni lui ni le worktree courant ne partent.
+      if [ "$wt" != "$MAIN" ] && [ -d "$wt" ]; then
+        last=$(git -C "$wt" log -1 --format=%cs 2>/dev/null || echo "?")
+        if [ "$wt" = "$HERE" ]; then
+          verdict="gardé : worktree courant"
+        elif $locked; then
+          verdict="gardé : verrouillé"
+        elif [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
+          verdict="gardé : changements non committés"
+        elif [ -n "$branch" ] && fresh_branch "$branch"; then
+          verdict="gardé : branche neuve, aucun commit"
+        elif ! why=$(integrated "$(git -C "$wt" rev-parse HEAD)"); then
+          verdict="gardé : commits absents de $BASE"
+        elif stack_running "$wt"; then
+          verdict="gardé : stack démarrée ($why)"
+        else
+          verdict="à supprimer ($why)"
+          CANDIDATES+=("$wt")
+        fi
+        printf '%-32s %-34s %-14s %s\n' "$(basename "$wt")" "${branch:-(détaché)}" "$last" "$verdict"
+      fi
+      wt="" branch="" locked=false
+      ;;
+  esac
+done < <(git worktree list --porcelain; echo)
+
+echo
+if [ ${#CANDIDATES[@]} -eq 0 ]; then
+  ok "rien à supprimer (base : $BASE)"
+  exit 0
+fi
+if $DRY_RUN; then
+  info "${#CANDIDATES[@]} worktree(s) à supprimer (base : $BASE) — relancer sans --dry-run"
+  exit 0
+fi
+
+if ! $FORCE; then
+  # Sans terminal (agent, script), pas de réponse possible : on refuse plutôt que de
+  # supposer un oui.
+  [ -t 0 ] || die "pas de terminal pour confirmer — relancer avec -f (ou -n pour voir)"
+  read -r -p "Supprimer ${#CANDIDATES[@]} worktree(s), leur stack et leur branche locale ? [o/N] " answer
+  case "$answer" in
+    o | O | oui | y | Y | yes) ;;
+    *)
+      info "abandon"
+      exit 0
+      ;;
+  esac
+fi
+
+# Un échec (fichiers root hors WTH_RECLAIM_DIRS, hook…) ne doit pas bloquer les autres.
+FAILED=()
+for wt in "${CANDIDATES[@]}"; do
+  echo
+  info "$(basename "$wt")"
+  if ! "$WTH" rm "$wt" --delete-branch; then
+    FAILED+=("$wt")
+  fi
+done
+
+echo
+removed=$((${#CANDIDATES[@]} - ${#FAILED[@]}))
+if [ ${#FAILED[@]} -gt 0 ]; then
+  printf '  %s\n' "${FAILED[@]}" >&2
+  die "$removed supprimé(s), ${#FAILED[@]} en échec (ci-dessus)"
+fi
+ok "$removed worktree(s) supprimé(s)"

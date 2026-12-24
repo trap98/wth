@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+#
+# init — crée .wth/config dans le projet courant à partir du modèle commenté.
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<'EOF'
+usage: wth init
+
+Crée <racine du worktree courant>/.wth/config à partir du modèle commenté, à adapter
+puis versionner. Refuse d'écraser une config existante.
+EOF
+)
+
+handle_help "$@"
+[ $# -eq 0 ] || die_usage "init ne prend pas d'argument"
+
+TARGET="$HERE/.wth/config"
+[ -e "$TARGET" ] && die "$TARGET existe déjà"
+
+mkdir -p "$HERE/.wth"
+cp "$WTH_LIB/../templates/config" "$TARGET"
+ok "créé : $TARGET"
+
+if ! git -C "$HERE" check-ignore -q .env; then
+  info "attention : .env n'est pas gitignoré — wth y écrit les secrets recopiés du principal"
+fi
+
+cat <<EOF
+
+À faire ensuite :
+  1. Adapter $TARGET (référence : $(cd "$WTH_LIB/.." && pwd)/docs/configuration.md)
+  2. Faire lire les ports au compose avec un défaut : "\${APP_PORT:-4000}:4000"
+  3. Tester : wth new essai --no-seed && wth ls && wth rm essai --delete-branch
+EOF

@@ -1,0 +1,5 @@
+# Les commandes sourcent lib/common.sh, et les configs de projet sont sourcées par lui :
+# les variables y sont "inutilisées" du point de vue de chaque fichier pris seul.
+source-path=SCRIPTDIR
+external-sources=true
+disable=SC2034

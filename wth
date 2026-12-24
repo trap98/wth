@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# wth — worktrees de dev isolés : une branche, une stack Docker, ses propres ports.
+#
+# Ce fichier n'est qu'un aiguilleur : chaque sous-commande est un script de commands/,
+# les helpers communs vivent dans lib/common.sh. Un projet peut ajouter ses propres
+# sous-commandes dans <projet>/.wth/commands/ (voir docs/configuration.md).
+#
+set -euo pipefail
+
+# Résolution du lien symbolique posé par install.sh (~/.local/bin/wth → dépôt).
+WTH_HOME=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+
+# Exportés pour les sous-commandes (y compris celles d'un projet) : elles sourcent
+# "$WTH_LIB/common.sh" et s'appellent entre elles via "$WTH" <cmd>.
+export WTH="$WTH_HOME/wth"
+export WTH_LIB="$WTH_HOME/lib"
+
+# Dossier .wth/ du projet courant, s'il existe (worktree courant, sinon principal).
+project_dir() {
+  local top main
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
+  main=$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')
+  if [ -d "$top/.wth" ]; then
+    printf '%s' "$top/.wth"
+  elif [ -d "$main/.wth" ]; then
+    printf '%s' "$main/.wth"
+  fi
+}
+
+PROJECT_WTH=$(project_dir)
+
+# Description d'une commande = sa ligne d'en-tête "# <cmd> — <description>".
+describe() { sed -n 's/^# [a-z][a-z0-9-]* — //p' "$1" | head -1; }
+
+main_usage() {
+  cat <<'EOF'
+wth — worktrees de dev isolés : une branche, une stack Docker, ses propres ports.
+
+usage: wth <commande> [arguments]
+
+  init                         crée .wth/config dans le projet courant (modèle commenté)
+  new <nom> [base] [branche]   crée un worktree prêt à l'emploi (seeds, .env, ports, DB)
+  adopt [dossier]              passe sous wth un worktree créé par un autre outil (Paseo…)
+  ls [--all] [--size]          liste les worktrees (--all : tous les projets) et leurs ports
+  rm <nom>                     détruit un worktree (stack + volumes + dossier)
+  prune [-n] [-f]              supprime les worktrees déjà intégrés à la base
+  db-clone <cible>             (re)copie une base Postgres entre worktrees
+  claude-hook <action>         branche les worktrees de Claude Code sur wth (setup)
+EOF
+  if [ -n "$PROJECT_WTH" ] && [ -d "$PROJECT_WTH/commands" ]; then
+    local f
+    printf '\nCommandes du projet (%s/commands) :\n\n' "$PROJECT_WTH"
+    for f in "$PROJECT_WTH"/commands/*; do
+      [ -x "$f" ] || continue
+      printf '  %-28s %s\n' "$(basename "$f")" "$(describe "$f")"
+    done
+  fi
+  cat <<EOF
+
+\`wth <commande> --help\` détaille les options de chacune.
+Configurer un projet : $WTH_HOME/docs/configuration.md
+EOF
+}
+
+cmd=${1:-help}
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+  help | -h | --help)
+    main_usage
+    exit 0
+    ;;
+  --version)
+    git -C "$WTH_HOME" describe --always --dirty 2>/dev/null || echo unknown
+    exit 0
+    ;;
+esac
+
+# Une commande du projet masque une commande intégrée du même nom : c'est voulu, un
+# projet peut ainsi remplacer db-clone par sa propre version (MySQL…).
+for dir in "${PROJECT_WTH:+$PROJECT_WTH/commands}" "$WTH_HOME/commands"; do
+  [ -n "$dir" ] || continue
+  if [ -x "$dir/$cmd" ] && [ -f "$dir/$cmd" ]; then
+    exec "$dir/$cmd" "$@"
+  fi
+done
+
+printf '\033[31merror:\033[0m commande inconnue : %s\n\n' "$cmd" >&2
+main_usage >&2
+exit 1

@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+#
+# claude-hook — branche les worktrees de Claude Code (--worktree, sous-agents isolés) sur wth.
+#
+# Claude Code crée ses worktrees avec un simple `git worktree add` : ports et base
+# partagés avec le principal. Ses hooks WorktreeCreate/WorktreeRemove remplacent ce
+# comportement ; cette commande en est l'adaptateur.
+#
+# Contrat des hooks (https://code.claude.com/docs/en/hooks.md) :
+#   WorktreeCreate  JSON sur stdin avec "name" ; stdout = chemin du worktree, et rien
+#                   d'autre ; code non nul = création refusée.
+#   WorktreeRemove  JSON sur stdin avec "worktree_path" ; code non nul = worktree gardé.
+#
+set -euo pipefail
+
+# shellcheck source=../lib/common.sh
+source "$WTH_LIB/common.sh"
+
+USAGE=$(
+  cat <<'EOF'
+usage: wth claude-hook <create|remove|setup>
+
+  create   Hook WorktreeCreate : lit le JSON de Claude Code sur stdin, lance
+           `wth new <name>` (plus WTH_CLAUDE_NEW_ARGS) et écrit le chemin sur stdout.
+           Sortie de wth new (durées comprises) gardée dans <git-dir>/wth-new.log.
+           Un worktree wth déjà présent sous ce nom est repris tel quel.
+  remove   Hook WorktreeRemove : lance `wth rm <worktree_path>`, sans --force (refus
+           s'il reste du travail non committé) et en gardant la branche.
+  setup    Déclare les deux hooks dans .claude/settings.local.json du checkout courant
+           (fichier personnel, non versionné). Fusion avec jq si le fichier existe.
+
+Les sous-agents et workflows de Claude Code ne déclenchent jamais WorktreeRemove :
+leurs worktrees restent, à supprimer avec `wth rm`.
+EOF
+)
+
+handle_help "$@"
+[ $# -eq 1 ] || die_usage "attendu : une seule action (create, remove ou setup)"
+
+# Valeur d'un champ chaîne du JSON reçu. Pas de jq : wth n'a pas de dépendance, et
+# Claude Code n'envoie ici que des champs plats. Une valeur échappée (\" ou \\) est
+# refusée plutôt que mal lue.
+json_field() {
+  local v
+  v=$(printf '%s' "$INPUT" | tr -d '\n' |
+    sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p")
+  [ -n "$v" ] || die "champ \"$1\" absent du JSON reçu de Claude Code"
+  case "$v" in *\\*) die "champ \"$1\" avec échappement non pris en charge : $v" ;; esac
+  printf '%s' "$v"
+}
+
+hook_create() {
+  [ -n "$WTH_CONFIG" ] || die "pas de .wth/config dans ce dépôt : ce hook n'a rien à faire ici (retirer WorktreeCreate des settings Claude)"
+
+  local raw name branch dest
+  raw=$(json_field name)
+  # Le nom de dossier se limite à ce que `wth new` accepte ; la branche garde le nom
+  # demandé quand git l'accepte (« feature/auth » → dossier feature-auth, branche
+  # feature/auth).
+  name=$(printf '%s' "$raw" | tr -c 'A-Za-z0-9._-' '-' | sed 's/^[^A-Za-z0-9]*//')
+  [ -n "$name" ] || die "nom de worktree inutilisable : $raw"
+  if git check-ref-format --branch "$raw" >/dev/null 2>&1; then branch=$raw; else branch=$name; fi
+
+  dest=$(wt_path "$name")
+  # Reprise (claude --worktree <nom> relancé) : le worktree existe déjà, on le rend.
+  if [ -e "$dest" ]; then
+    [ -n "$(wt_meta "$dest" WTH_SLOT)" ] || die "$dest existe mais n'est pas un worktree wth"
+    info "worktree wth existant repris : $dest" >&2
+  else
+    # Toute la sortie de wth new va sur stderr : stdout est réservé au chemin. Or
+    # Claude Code n'affiche pas le stderr d'un hook qui réussit, et le modèle ne le
+    # reçoit jamais : on en garde une copie dans le git-dir du worktree (wth-new.log),
+    # que le skill demande de lire pour montrer la ligne « durées » à l'utilisateur.
+    local tmp log
+    tmp=$(mktemp)
+    if ! "$WTH" new "$name" "$WTH_DEFAULT_BASE" "$branch" "${WTH_CLAUDE_NEW_ARGS[@]}" 2>&1 |
+      tee "$tmp" >&2; then
+      die "wth new en échec — sortie complète : $tmp"
+    fi
+    log="$(git -C "$dest" rev-parse --absolute-git-dir)/wth-new.log"
+    # Sans les codes couleur : le journal est fait pour être lu par grep ou un agent.
+    sed $'s/\033\\[[0-9;]*m//g' "$tmp" >"$log"
+    rm -f "$tmp"
+  fi
+  printf '%s\n' "$dest"
+}
+
+hook_remove() {
+  local path
+  path=$(json_field worktree_path)
+  [ "$path" != "$MAIN" ] || die "refus : $path est le checkout principal"
+  # Depuis le principal : le cwd du hook peut être le worktree même qu'on supprime.
+  cd "$MAIN"
+  "$WTH" rm "$path" >&2
+}
+
+hook_setup() {
+  local file="$HERE/.claude/settings.local.json" hooks
+  # Chemin absolu du dépôt wth : le hook ne dépend pas du PATH de Claude Code.
+  hooks=$(
+    cat <<EOF
+{
+  "WorktreeCreate": [{"hooks": [{"type": "command", "command": "'$WTH' claude-hook create", "timeout": 900}]}],
+  "WorktreeRemove": [{"hooks": [{"type": "command", "command": "'$WTH' claude-hook remove", "timeout": 300}]}]
+}
+EOF
+  )
+
+  mkdir -p "$HERE/.claude"
+  if [ ! -s "$file" ]; then
+    printf '{\n  "hooks": %s\n}\n' "$hooks" >"$file"
+  elif command -v jq >/dev/null 2>&1; then
+    # Remplace nos deux événements, garde le reste du fichier tel quel.
+    local tmp
+    tmp=$(mktemp)
+    jq --argjson h "$hooks" '.hooks = ((.hooks // {}) + $h)' "$file" >"$tmp"
+    mv "$tmp" "$file"
+  else
+    printf '%s existe déjà et jq est absent : ajouter à la main sous "hooks" :\n%s\n' \
+      "$file" "$hooks" >&2
+    exit 1
+  fi
+  ok "hooks WorktreeCreate/WorktreeRemove déclarés dans $file"
+
+  if ! git -C "$HERE" check-ignore -q "$file"; then
+    info "attention : $file n'est pas gitignoré (chemin absolu propre à ta machine)"
+  fi
+}
+
+case "$1" in
+  create)
+    INPUT=$(cat)
+    hook_create
+    ;;
+  remove)
+    INPUT=$(cat)
+    hook_remove
+    ;;
+  setup) hook_setup ;;
+  *) die_usage "action inconnue : $1" ;;
+esac
