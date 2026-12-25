@@ -1,5 +1,7 @@
 # wth — one git worktree, one Docker stack
 
+[![CI](https://github.com/trap98/wth/actions/workflows/ci.yml/badge.svg)](https://github.com/trap98/wth/actions/workflows/ci.yml)
+
 You run three coding agents (Claude Code, Codex…) in parallel on the same app, each in
 its own git worktree. The second `docker compose up` dies on port 5432 — or all three
 share one database, and each migrates the schema out from under the others.
@@ -213,7 +215,9 @@ worktree, even if it isn't committed):
 
 ## Developing wth
 
-See [AGENTS.md](AGENTS.md).
+See [AGENTS.md](AGENTS.md). `tests/smoke.sh` runs the end-to-end smoke test (with a real
+Postgres stack when Docker is available); CI runs it and shellcheck on every push to `main`
+and every pull request.
 
 ## Origin
 

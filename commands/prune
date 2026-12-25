@@ -72,11 +72,14 @@ integrated() {
     echo "merged"
     return 0
   fi
-  if ! git cherry "$BASE" "$1" | grep -q '^+'; then
+  # A failing git cherry (unreadable commit, broken worktree) must not read as "nothing
+  # left to merge": that would make the worktree a removal candidate.
+  local cherry tree
+  cherry=$(git cherry "$BASE" "$1" 2>/dev/null) || return 1
+  if ! grep -q '^+' <<<"$cherry"; then
     echo "rebased"
     return 0
   fi
-  local tree
   if tree=$(git merge-tree --write-tree "$BASE" "$1" 2>/dev/null) && [ "$tree" = "$BASE_TREE" ]; then
     echo "squashed"
     return 0

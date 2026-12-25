@@ -48,7 +48,7 @@ done
 [ -d "$DIR" ] || die "directory not found: $DIR"
 DEST=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || die "$DIR is not inside a git repository"
 [ "$DEST" != "$MAIN" ] || die "refusing: $DEST is the main checkout"
-worktree_paths | grep -qxF "$DEST" || die "$DEST is not a worktree of $MAIN"
+grep -qxF "$DEST" < <(worktree_paths) || die "$DEST is not a worktree of $MAIN"
 
 if [ -n "$(wt_meta "$DEST" WTH_SLOT)" ]; then
   ok "$DEST is already managed by wth (slot $(wt_meta "$DEST" WTH_SLOT)) — nothing to do"

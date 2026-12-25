@@ -16,6 +16,7 @@ skill/SKILL.md      Claude Code skill (how an agent uses wth), linked into ~/.cl
 install.sh          symlinks into ~/.local/bin and ~/.claude/skills
 LICENSE             GPL-3.0-or-later
 docs/demo/          record.sh replays the README demo, render.py renders it to docs/demo.svg
+tests/smoke.sh      end-to-end smoke test, run by CI (.github/workflows/ci.yml)
 ```
 
 ## Conventions
@@ -40,15 +41,21 @@ commit message, with the docs updated in the same commit.
 
 ## Testing
 
-```sh
-docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:stable \
-  wth lib/common.sh commands/* install.sh templates/config
-```
-
-Integration test on a throwaway repo (no stack needed):
+CI (`.github/workflows/ci.yml`) runs both checks below on every push to `main` and every
+pull request. Run them before committing:
 
 ```sh
-d=$(mktemp -d) && cd "$d" && git init -q -b main && git commit -q --allow-empty -m init
-wth init && echo 'WTH_PORTS=(APP_PORT=4000)' >> .wth/config
-wth new a && wth ls && wth rm a --force --delete-branch
+docker run --rm -v "$PWD":/w -w /w koalaman/shellcheck:v0.12.0 \
+  wth lib/common.sh commands/* install.sh templates/config docs/demo/record.sh tests/smoke.sh
+tests/smoke.sh
 ```
+
+`tests/smoke.sh` works in throwaway repositories, with `HOME`, `XDG_STATE_HOME` and the
+Claude config redirected into a temporary directory, git's global config ignored and
+exported `COMPOSE_*` variables cleared; its Compose project names are unique per run.
+Part 1 needs only bash and git (install, help, init, new, seeding, ls, prune, rm,
+adopt, argument errors, uninstall). Part 2 runs a real Postgres stack (cloning,
+isolation, `db-clone`, teardown) when Docker is available; `WTH_SMOKE_DOCKER=0` skips
+it, `=1` makes it mandatory (as in CI). It uses host ports 24000-24003 and 25432-25433.
+The shellcheck version is pinned here and in the workflow: bump both together.
+A new command or behavior gets a check there.
